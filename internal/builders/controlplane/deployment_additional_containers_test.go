@@ -4,11 +4,20 @@
 package controlplane
 
 import (
+	"context"
+
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
+	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/runtime"
+	utilruntime "k8s.io/apimachinery/pkg/util/runtime"
+	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
+	appsv1defaults "k8s.io/kubernetes/pkg/apis/apps/v1"
+	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 
 	kamajiv1alpha1 "github.com/clastix/kamaji/api/v1alpha1"
+	"github.com/clastix/kamaji/internal/utilities"
 )
 
 var _ = Describe("Controlplane Deployment additional containers", func() {
@@ -167,6 +176,117 @@ var _ = Describe("Controlplane Deployment additional containers", func() {
 			Expect(names).To(Equal([]string{
 				"kube-apiserver", "kube-controller-manager", "kube-scheduler", "kine", "konnectivity-server",
 			}))
+		})
+	})
+
+	// The builders rewrite the containers they own in place, user-space overrides included:
+	// the PodSpec must not share its backing arrays with the TenantControlPlane spec, or
+	// those writes would land in the spec itself.
+	Describe("user-space slices", func() {
+		var tcp kamajiv1alpha1.TenantControlPlane
+
+		BeforeEach(func() {
+			d.KineContainerImage = "rancher/kine:v0.11.0"
+			d.DataStore = kamajiv1alpha1.DataStore{
+				Spec: kamajiv1alpha1.DataStoreSpec{
+					Driver:    kamajiv1alpha1.KinePostgreSQLDriver,
+					TLSConfig: &kamajiv1alpha1.TLSConfig{},
+				},
+			}
+			tcp = kamajiv1alpha1.TenantControlPlane{}
+		})
+
+		It("does not write the built kine container into the TenantControlPlane spec", func() {
+			tcp.Spec.ControlPlane.Deployment.AdditionalContainers = []corev1.Container{
+				{Name: "kine", Image: "ghcr.io/k3s-io/kine:v0.17.6"},
+			}
+			expected := tcp.DeepCopy().Spec.ControlPlane.Deployment.AdditionalContainers
+
+			podSpec := &corev1.PodSpec{}
+			d.setAdditionalContainers(podSpec, tcp)
+			d.buildKine(podSpec, tcp)
+
+			Expect(containerByName(podSpec, "kine").Args).ToNot(BeEmpty())
+			Expect(tcp.Spec.ControlPlane.Deployment.AdditionalContainers).To(Equal(expected))
+		})
+
+		It("does not write the built chmod init container into the TenantControlPlane spec", func() {
+			tcp.Spec.ControlPlane.Deployment.AdditionalInitContainers = []corev1.Container{
+				{Name: "chmod", Image: "ghcr.io/k3s-io/kine:v0.17.6"},
+			}
+			expected := tcp.DeepCopy().Spec.ControlPlane.Deployment.AdditionalInitContainers
+
+			podSpec := &corev1.PodSpec{
+				InitContainers: []corev1.Container{{Name: "chmod", Image: "rancher/kine:v0.11.0"}},
+			}
+			d.setInitContainers(podSpec, tcp)
+			d.buildKine(podSpec, tcp)
+
+			Expect(podSpec.InitContainers[0].Command).ToNot(BeEmpty())
+			Expect(tcp.Spec.ControlPlane.Deployment.AdditionalInitContainers).To(Equal(expected))
+		})
+
+		It("does not share the additional volumes with the TenantControlPlane spec", func() {
+			tcp.Spec.ControlPlane.Deployment.AdditionalVolumes = []corev1.Volume{{Name: "extra"}}
+
+			podSpec := &corev1.PodSpec{}
+			d.setAdditionalVolumes(podSpec, tcp)
+			podSpec.Volumes[0].Name = "rewritten"
+
+			Expect(tcp.Spec.ControlPlane.Deployment.AdditionalVolumes[0].Name).To(Equal("extra"))
+		})
+
+		It("does not compact the args of an additional kube-apiserver container in the TenantControlPlane spec", func() {
+			// Refused at admission by the reserved container names validation, but the
+			// builder must not rely on it: the args are filtered in place.
+			tcp.Spec.ControlPlane.Deployment.AdditionalContainers = []corev1.Container{{
+				Name: "kube-apiserver",
+				Args: []string{"--etcd-servers-overrides=/events#https://custom-etcd", "--v=2"},
+			}}
+			expected := tcp.DeepCopy().Spec.ControlPlane.Deployment.AdditionalContainers
+
+			podSpec := &corev1.PodSpec{}
+			d.setAdditionalContainers(podSpec, tcp)
+			d.buildKubeAPIServer(podSpec, tcp, "192.0.2.1")
+
+			Expect(tcp.Spec.ControlPlane.Deployment.AdditionalContainers).To(Equal(expected))
+		})
+
+		It("does not write the Deployment defaults into the TenantControlPlane spec", func() {
+			scheme := runtime.NewScheme()
+			utilruntime.Must(clientgoscheme.AddToScheme(scheme))
+			utilruntime.Must(appsv1defaults.RegisterDefaults(scheme))
+			d.Client = fake.NewClientBuilder().WithScheme(scheme).Build()
+
+			tcp.Spec.ControlPlane.Deployment.AdditionalContainers = []corev1.Container{{
+				Name:  "sidecar",
+				Image: "busybox:1.36",
+				Ports: []corev1.ContainerPort{{ContainerPort: 8080}},
+				Env: []corev1.EnvVar{{
+					Name:      "POD_NAME",
+					ValueFrom: &corev1.EnvVarSource{FieldRef: &corev1.ObjectFieldSelector{FieldPath: "metadata.name"}},
+				}},
+			}}
+			tcp.Spec.ControlPlane.Deployment.AdditionalInitContainers = []corev1.Container{{
+				Name:  "init-sidecar",
+				Image: "busybox:1.36",
+				Ports: []corev1.ContainerPort{{ContainerPort: 9090}},
+			}}
+			tcp.Spec.ControlPlane.Deployment.AdditionalVolumes = []corev1.Volume{{
+				Name: "extra",
+				VolumeSource: corev1.VolumeSource{
+					ConfigMap: &corev1.ConfigMapVolumeSource{LocalObjectReference: corev1.LocalObjectReference{Name: "extra"}},
+				},
+			}}
+			expected := tcp.DeepCopy().Spec
+
+			deployment := &appsv1.Deployment{}
+			d.Build(context.Background(), deployment, tcp)
+
+			found, index := utilities.HasNamedVolume(deployment.Spec.Template.Spec.Volumes, "extra")
+			Expect(found).To(BeTrue())
+			Expect(deployment.Spec.Template.Spec.Volumes[index].ConfigMap.DefaultMode).ToNot(BeNil())
+			Expect(tcp.Spec).To(Equal(expected))
 		})
 	})
 
