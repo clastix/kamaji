@@ -145,6 +145,34 @@ var _ = Describe("TCP Defaulting Webhook", func() {
 		})
 	})
 
+	DescribeTable("default DNS service IP",
+		func(cidr string, want string) {
+			tcp.Spec.NetworkProfile.ServiceCIDR = "" //nolint:staticcheck // intentional use of deprecated field
+			tcp.Spec.NetworkProfile.ServiceCIDRs = []string{cidr}
+			tcp.Spec.NetworkProfile.DNSServiceIPs = nil
+
+			ops, err := t.OnCreate(tcp)(ctx, admission.Request{})
+
+			if want == "" {
+				Expect(err).To(MatchError(ContainSubstring("too small")))
+
+				return
+			}
+
+			Expect(err).ToNot(HaveOccurred())
+			Expect(ops).To(ContainElement(
+				jsonpatch.Operation{Operation: "add", Path: "/spec/networkProfile/dnsServiceIPs", Value: []interface{}{want}},
+			))
+		},
+		Entry("network address", "10.96.0.0/16", "10.96.0.10"),
+		Entry("host bits set", "10.0.0.250/24", "10.0.0.10"),
+		Entry("host bits set in a small subnet", "10.0.0.248/28", "10.0.0.250"),
+		Entry("subnet too small", "10.0.0.0/29", ""),
+		Entry("smallest IPv4 subnet that fits", "10.0.0.0/28", "10.0.0.10"),
+		Entry("IPv6", "fd00::/120", "fd00::a"),
+		Entry("IPv6 subnet too small", "fd00::/125", ""),
+	)
+
 	Describe("dns service ips already defined", func() {
 		BeforeEach(func() {
 			tcp.Spec.NetworkProfile.ServiceCIDRs = []string{

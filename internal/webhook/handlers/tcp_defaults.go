@@ -6,7 +6,7 @@ package handlers
 import (
 	"context"
 	"fmt"
-	"net"
+	"net/netip"
 
 	"gomodules.xyz/jsonpatch/v2"
 	"k8s.io/apimachinery/pkg/runtime"
@@ -41,18 +41,12 @@ func (t TenantControlPlaneDefaults) OnCreate(object runtime.Object) AdmissionRes
 			dnsIPs := make([]string, 0, len(cidrs))
 
 			for _, cidr := range cidrs {
-				ip, _, err := net.ParseCIDR(cidr)
+				ip, err := defaultDNSServiceIP(cidr)
 				if err != nil {
 					return nil, fmt.Errorf("cannot define resulting DNS Service IP: %w", err)
 				}
 
-				// Match kubeadm's DNS IP convention (the 10th address of the service
-				// subnet) for both families: 10.96.0.0/16 -> 10.96.0.10 and
-				// fd00::/120 -> fd00::a. Using a different offset for IPv6 would make
-				// the kubelet's cluster DNS disagree with the CoreDNS Service ClusterIP.
-				ip[len(ip)-1] += 10
-
-				dnsIPs = append(dnsIPs, ip.String())
+				dnsIPs = append(dnsIPs, ip)
 			}
 
 			defaulted.Spec.NetworkProfile.DNSServiceIPs = dnsIPs
@@ -101,4 +95,32 @@ func (t TenantControlPlaneDefaults) defaultUnsetFields(tcp *kamajiv1alpha1.Tenan
 	if len(tcp.Spec.NetworkProfile.PodCIDRs) == 0 && tcp.Spec.NetworkProfile.PodCIDR != "" { //nolint:staticcheck // intentional read of deprecated field
 		tcp.Spec.NetworkProfile.PodCIDRs = []string{tcp.Spec.NetworkProfile.PodCIDR} //nolint:staticcheck // intentional read of deprecated field
 	}
+}
+
+// defaultDNSServiceIP returns the 10th address of the service subnet, matching
+// kubeadm's DNS IP convention for both families: 10.96.0.0/16 -> 10.96.0.10 and
+// fd00::/120 -> fd00::a. Using a different offset for IPv6 would make the
+// kubelet's cluster DNS disagree with the CoreDNS Service ClusterIP.
+//
+// The address is counted from the network address of the CIDR, not from the
+// address as written, and a subnet too small to hold it is an error instead of
+// a wrapped last byte.
+func defaultDNSServiceIP(cidr string) (string, error) {
+	prefix, err := netip.ParsePrefix(cidr)
+	if err != nil {
+		return "", err
+	}
+
+	prefix = prefix.Masked()
+
+	ip := prefix.Addr()
+	for range 10 {
+		ip = ip.Next()
+	}
+
+	if !ip.IsValid() || !prefix.Contains(ip) {
+		return "", fmt.Errorf("service CIDR %s is too small to hold the default DNS Service IP, set dnsServiceIPs explicitly", cidr)
+	}
+
+	return ip.String(), nil
 }
