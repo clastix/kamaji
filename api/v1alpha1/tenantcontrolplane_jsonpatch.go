@@ -63,8 +63,15 @@ func (p JSONPatches) ToJSON() ([]byte, error) {
 	return buf, nil
 }
 
+// appendEscapedString appends s escaped for use inside a JSON string. Control
+// characters must not appear unescaped in JSON strings, so the ones without a
+// short escape are written as \u00XX.
 func appendEscapedString(dst []byte, s string) []byte {
-	for i := range s {
+	const hex = "0123456789abcdef"
+
+	// Walk bytes, not runes: ranging over a string yields only the start index
+	// of each rune, which would drop the rest of a multi-byte UTF-8 sequence.
+	for i := range len(s) {
 		switch s[i] {
 		case '\\', '"':
 			dst = append(dst, '\\', s[i])
@@ -75,6 +82,12 @@ func appendEscapedString(dst []byte, s string) []byte {
 		case '\t':
 			dst = append(dst, '\\', 't')
 		default:
+			if s[i] < 0x20 {
+				dst = append(dst, '\\', 'u', '0', '0', hex[s[i]>>4], hex[s[i]&0xf])
+
+				continue
+			}
+
 			dst = append(dst, s[i])
 		}
 	}
