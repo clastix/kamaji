@@ -187,10 +187,32 @@ func (d Deployment) setContainers(podSpec *corev1.PodSpec, tcp kamajiv1alpha1.Te
 	d.buildKine(podSpec, tcp)
 }
 
+// deepCopyInto is satisfied by *T for any generated Kubernetes API type.
+type deepCopyInto[T any] interface {
+	*T
+	DeepCopyInto(out *T)
+}
+
+// deepCopySlice deep-copies the user-space items (containers, volumes) before they are placed in the PodSpec:
+// the builders and the Deployment defaulting write into them, nested data included, which
+// would otherwise land in the TenantControlPlane spec.
+func deepCopySlice[T any, PT deepCopyInto[T]](items []T) []T {
+	if items == nil {
+		return nil
+	}
+
+	copied := make([]T, len(items))
+	for i := range items {
+		PT(&items[i]).DeepCopyInto(&copied[i])
+	}
+
+	return copied
+}
+
 // setInitContainers allows adding extra init containers from the user-space:
 // this function must be called priorit the setContainers to ensure the idempotency of podSpec building.
 func (d Deployment) setInitContainers(podSpec *corev1.PodSpec, tcp kamajiv1alpha1.TenantControlPlane) {
-	initContainers := tcp.Spec.ControlPlane.Deployment.AdditionalInitContainers
+	initContainers := deepCopySlice(tcp.Spec.ControlPlane.Deployment.AdditionalInitContainers)
 
 	if d.DataStore.Spec.Driver == kamajiv1alpha1.EtcdDriver {
 		podSpec.InitContainers = initContainers
@@ -215,7 +237,7 @@ func (d Deployment) setInitContainers(podSpec *corev1.PodSpec, tcp kamajiv1alpha
 // setAdditionalContainers must be called before setContainers: the user-space ones are going to be prepended
 // to simplify the management of the Kamaji ones during the create or update action.
 func (d Deployment) setAdditionalContainers(podSpec *corev1.PodSpec, tcp kamajiv1alpha1.TenantControlPlane) {
-	containers := tcp.Spec.ControlPlane.Deployment.AdditionalContainers
+	containers := deepCopySlice(tcp.Spec.ControlPlane.Deployment.AdditionalContainers)
 
 	found, index := utilities.HasNamedContainer(podSpec.Containers, apiServerContainerName)
 	if found {
@@ -437,7 +459,7 @@ func (d Deployment) buildControllerManagerVolume(podSpec *corev1.PodSpec, tcp ka
 // setAdditionalVolumes must be called before setVolumes: the user-space ones are going to be prepended
 // to simplify the management of the Kamaji ones during the create or update action.
 func (d Deployment) setAdditionalVolumes(podSpec *corev1.PodSpec, tcp kamajiv1alpha1.TenantControlPlane) {
-	volumes := tcp.Spec.ControlPlane.Deployment.AdditionalVolumes
+	volumes := deepCopySlice(tcp.Spec.ControlPlane.Deployment.AdditionalVolumes)
 
 	found, index := utilities.HasNamedVolume(podSpec.Volumes, kubernetesPKIVolumeName)
 	if found {
