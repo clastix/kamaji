@@ -8,3 +8,9 @@
 [build.environment]
   NODE_VERSION = "24"
   COREPACK_ENABLE_DOWNLOAD_PROMPT = "0"
+
+[[redirects]]
+  from = "https://kamaji-documentation.netlify.app/*"
+  to = "https://kamaji.clastix.io/:splat"
+  status = 301
+  force = true
