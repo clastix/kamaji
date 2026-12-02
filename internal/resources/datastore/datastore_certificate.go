@@ -170,7 +170,9 @@ func (r *Certificate) mutate(ctx context.Context, tenantControlPlane *kamajiv1al
 				return fmt.Errorf("unrecognized driver for Certificate generation")
 			}
 
-			if r.DataStore.Spec.TLSConfig.ClientCertificate != nil {
+			// etcd always gets a generated pair, the SQL drivers only when a client
+			// certificate is configured.
+			if crt != nil && key != nil {
 				r.resource.Data["server.crt"] = crt.Bytes()
 				r.resource.Data["server.key"] = key.Bytes()
 			}
