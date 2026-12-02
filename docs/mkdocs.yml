@@ -13,7 +13,9 @@ copyright: Copyright &copy; 2020 - 2025 Clastix Labs
 
 theme:
   name: material
+  custom_dir: overrides
   features:
+    - announce.dismiss
     - navigation.tabs
     - navigation.indexes
     - navigation.instant
@@ -37,6 +39,9 @@ theme:
         name: Switch to light mode
   favicon: images/favicon.png
   logo: images/logo.png
+
+extra_css:
+  - stylesheets/clastix.css
 
 markdown_extensions:
   - admonition
