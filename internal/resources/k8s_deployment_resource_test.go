@@ -12,7 +12,6 @@ import (
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/utils/ptr"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
@@ -93,7 +92,7 @@ var _ = Describe("KubernetesDeploymentResource Konnectivity", func() {
 			ObjectMeta: metav1.ObjectMeta{Name: "test-tcp", Namespace: "default"},
 			Spec: kamajiv1alpha1.TenantControlPlaneSpec{
 				ControlPlane: kamajiv1alpha1.ControlPlane{
-					Deployment: kamajiv1alpha1.DeploymentSpec{Replicas: ptr.To(int32(2))},
+					Deployment: kamajiv1alpha1.DeploymentSpec{Replicas: new(int32(2))},
 				},
 				Kubernetes: kamajiv1alpha1.KubernetesSpec{Version: "v1.35.0"},
 			},

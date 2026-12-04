@@ -60,6 +60,29 @@ metadata:
 rules:
 {{ tpl (.Files.Get "controller-gen/clusterrole.yaml") . }}
 ---
+# Permissions on the objects living only in the Kamaji namespace, such as the DataStore defragmentation CronJobs.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: kamaji-manager-role
+  namespace: {{ .Release.Namespace }}
+rules:
+{{ tpl (.Files.Get "controller-gen/role.yaml") . }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: kamaji-manager-rolebinding
+  namespace: {{ .Release.Namespace }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: kamaji-manager-role
+subjects:
+- kind: ServiceAccount
+  name: {{ include "kamaji.serviceAccountName" . }}
+  namespace: {{ .Release.Namespace }}
+---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole
 metadata:

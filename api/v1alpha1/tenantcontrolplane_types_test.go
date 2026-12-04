@@ -11,7 +11,6 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/utils/ptr"
 )
 
 var _ = Describe("Cluster controller", func() {
@@ -124,7 +123,7 @@ var _ = Describe("Cluster controller", func() {
 	Context("AllocateLoadBalancerNodePorts", func() {
 		It("allows the field when service type is LoadBalancer", func() {
 			tcp.Spec.ControlPlane.Service.ServiceType = ServiceTypeLoadBalancer
-			tcp.Spec.ControlPlane.Service.AllocateLoadBalancerNodePorts = ptr.To(false)
+			tcp.Spec.ControlPlane.Service.AllocateLoadBalancerNodePorts = new(false)
 
 			err := k8sClient.Create(ctx, tcp)
 			Expect(err).NotTo(HaveOccurred())
@@ -139,7 +138,7 @@ var _ = Describe("Cluster controller", func() {
 
 		It("denies the field when service type is not LoadBalancer", func() {
 			tcp.Spec.ControlPlane.Service.ServiceType = ServiceTypeNodePort
-			tcp.Spec.ControlPlane.Service.AllocateLoadBalancerNodePorts = ptr.To(false)
+			tcp.Spec.ControlPlane.Service.AllocateLoadBalancerNodePorts = new(false)
 
 			err := k8sClient.Create(ctx, tcp)
 			Expect(err).To(HaveOccurred())
@@ -150,7 +149,7 @@ var _ = Describe("Cluster controller", func() {
 	Context("IPFamilies", func() {
 		It("allows a valid IPv6-only single-stack service", func() {
 			tcp.Spec.ControlPlane.Service.ServiceType = ServiceTypeClusterIP
-			tcp.Spec.ControlPlane.Service.IPFamilyPolicy = ptr.To(corev1.IPFamilyPolicySingleStack)
+			tcp.Spec.ControlPlane.Service.IPFamilyPolicy = new(corev1.IPFamilyPolicySingleStack)
 			tcp.Spec.ControlPlane.Service.IPFamilies = []corev1.IPFamily{corev1.IPv6Protocol}
 
 			err := k8sClient.Create(ctx, tcp)
@@ -159,7 +158,7 @@ var _ = Describe("Cluster controller", func() {
 
 		It("allows a dual-stack service with two families", func() {
 			tcp.Spec.ControlPlane.Service.ServiceType = ServiceTypeClusterIP
-			tcp.Spec.ControlPlane.Service.IPFamilyPolicy = ptr.To(corev1.IPFamilyPolicyRequireDualStack)
+			tcp.Spec.ControlPlane.Service.IPFamilyPolicy = new(corev1.IPFamilyPolicyRequireDualStack)
 			tcp.Spec.ControlPlane.Service.IPFamilies = []corev1.IPFamily{corev1.IPv6Protocol, corev1.IPv4Protocol}
 
 			err := k8sClient.Create(ctx, tcp)
@@ -175,7 +174,7 @@ var _ = Describe("Cluster controller", func() {
 
 		It("denies SingleStack with two families", func() {
 			tcp.Spec.ControlPlane.Service.ServiceType = ServiceTypeClusterIP
-			tcp.Spec.ControlPlane.Service.IPFamilyPolicy = ptr.To(corev1.IPFamilyPolicySingleStack)
+			tcp.Spec.ControlPlane.Service.IPFamilyPolicy = new(corev1.IPFamilyPolicySingleStack)
 			tcp.Spec.ControlPlane.Service.IPFamilies = []corev1.IPFamily{corev1.IPv4Protocol, corev1.IPv6Protocol}
 
 			err := k8sClient.Create(ctx, tcp)
@@ -231,7 +230,7 @@ var _ = Describe("TenantControlPlane headless Service validation", func() {
 	Context("Headless field", func() {
 		It("allows creation with ClusterIP and a networkProfile address", func() {
 			tcp.Spec.ControlPlane.Service.ServiceType = ServiceTypeClusterIP
-			tcp.Spec.ControlPlane.Service.Headless = ptr.To(true)
+			tcp.Spec.ControlPlane.Service.Headless = new(true)
 			tcp.Spec.NetworkProfile.Address = "192.0.2.7"
 
 			err := k8sClient.Create(ctx, tcp)
@@ -240,7 +239,7 @@ var _ = Describe("TenantControlPlane headless Service validation", func() {
 
 		It("denies headless with a LoadBalancer service type", func() {
 			tcp.Spec.ControlPlane.Service.ServiceType = ServiceTypeLoadBalancer
-			tcp.Spec.ControlPlane.Service.Headless = ptr.To(true)
+			tcp.Spec.ControlPlane.Service.Headless = new(true)
 			tcp.Spec.NetworkProfile.Address = "192.0.2.7"
 
 			err := k8sClient.Create(ctx, tcp)
@@ -250,7 +249,7 @@ var _ = Describe("TenantControlPlane headless Service validation", func() {
 
 		It("denies headless with a NodePort service type", func() {
 			tcp.Spec.ControlPlane.Service.ServiceType = ServiceTypeNodePort
-			tcp.Spec.ControlPlane.Service.Headless = ptr.To(true)
+			tcp.Spec.ControlPlane.Service.Headless = new(true)
 			tcp.Spec.NetworkProfile.Address = "192.0.2.7"
 
 			err := k8sClient.Create(ctx, tcp)
@@ -260,7 +259,7 @@ var _ = Describe("TenantControlPlane headless Service validation", func() {
 
 		It("denies headless without a networkProfile address", func() {
 			tcp.Spec.ControlPlane.Service.ServiceType = ServiceTypeClusterIP
-			tcp.Spec.ControlPlane.Service.Headless = ptr.To(true)
+			tcp.Spec.ControlPlane.Service.Headless = new(true)
 
 			err := k8sClient.Create(ctx, tcp)
 			Expect(err).To(HaveOccurred())
@@ -269,7 +268,7 @@ var _ = Describe("TenantControlPlane headless Service validation", func() {
 
 		It("denies unsetting headless", func() {
 			tcp.Spec.ControlPlane.Service.ServiceType = ServiceTypeClusterIP
-			tcp.Spec.ControlPlane.Service.Headless = ptr.To(true)
+			tcp.Spec.ControlPlane.Service.Headless = new(true)
 			tcp.Spec.NetworkProfile.Address = "192.0.2.7"
 
 			err := k8sClient.Create(ctx, tcp)
@@ -283,13 +282,13 @@ var _ = Describe("TenantControlPlane headless Service validation", func() {
 
 		It("denies switching headless from true to false", func() {
 			tcp.Spec.ControlPlane.Service.ServiceType = ServiceTypeClusterIP
-			tcp.Spec.ControlPlane.Service.Headless = ptr.To(true)
+			tcp.Spec.ControlPlane.Service.Headless = new(true)
 			tcp.Spec.NetworkProfile.Address = "192.0.2.7"
 
 			err := k8sClient.Create(ctx, tcp)
 			Expect(err).NotTo(HaveOccurred())
 
-			tcp.Spec.ControlPlane.Service.Headless = ptr.To(false)
+			tcp.Spec.ControlPlane.Service.Headless = new(false)
 			err = k8sClient.Update(ctx, tcp)
 			Expect(err).To(HaveOccurred())
 			Expect(err.Error()).To(ContainSubstring("Headless is immutable"))

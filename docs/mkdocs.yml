@@ -80,6 +80,7 @@ nav:
   - guides/pod-security-restricted.md
   - guides/datastore-migration.md
   - guides/datastore-overrides.md
+  - guides/datastore-defragmentation.md
   - guides/gitops.md
   - guides/console.md
   - guides/kubeconfig-generator.md

@@ -11,7 +11,8 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/utils/ptr"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 )
 
@@ -89,13 +90,13 @@ var _ = Describe("DataStore endpoints validation", func() {
 				},
 			},
 			PodSecurityContext: &corev1.PodSecurityContext{
-				RunAsNonRoot:   ptr.To(true),
-				RunAsUser:      ptr.To[int64](1000),
+				RunAsNonRoot:   new(true),
+				RunAsUser:      new(int64(1000)),
 				SeccompProfile: &corev1.SeccompProfile{Type: corev1.SeccompProfileTypeRuntimeDefault},
 			},
 			SecurityContext: &corev1.SecurityContext{
-				AllowPrivilegeEscalation: ptr.To(false),
-				ReadOnlyRootFilesystem:   ptr.To(true),
+				AllowPrivilegeEscalation: new(false),
+				ReadOnlyRootFilesystem:   new(true),
 				Capabilities:             &corev1.Capabilities{Drop: []corev1.Capability{"ALL"}},
 			},
 		}
@@ -185,3 +186,187 @@ var _ = Describe("DataStore exclusive validation", func() {
 		Expect(err.Error()).To(ContainSubstring("exclusive is immutable"))
 	})
 })
+
+var _ = Describe("DataStore defragmentation validation", func() {
+	var (
+		ctx context.Context
+		ds  *DataStore
+	)
+
+	BeforeEach(func() {
+		ctx = context.Background()
+		ds = &DataStore{
+			ObjectMeta: metav1.ObjectMeta{GenerateName: "ds-defrag-"},
+			Spec: DataStoreSpec{
+				Driver:    EtcdDriver,
+				Endpoints: Endpoints{"etcd-0:2379"},
+				TLSConfig: &TLSConfig{
+					CertificateAuthority: CertKeyPair{
+						Certificate: ContentRef{Content: []byte("ca")},
+						PrivateKey:  &ContentRef{Content: []byte("ca-key")},
+					},
+					ClientCertificate: &ClientCertificate{
+						Certificate: ContentRef{Content: []byte("cert")},
+						PrivateKey:  ContentRef{Content: []byte("key")},
+					},
+				},
+			},
+		}
+	})
+
+	AfterEach(func() {
+		if ds.GetName() != "" {
+			if err := k8sClient.Delete(ctx, ds); err != nil && !apierrors.IsNotFound(err) {
+				Expect(err).NotTo(HaveOccurred())
+			}
+		}
+	})
+
+	It("defaults the etcd-defrag image and the Job deadline", func() {
+		ds.Spec.Defragmentation = &DataStoreDefragmentation{Schedule: new("0 3 * * 0")}
+		Expect(k8sClient.Create(ctx, ds)).To(Succeed())
+
+		var got DataStore
+		Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(ds), &got)).To(Succeed())
+		Expect(got.Spec.Defragmentation.Image).To(Equal(DataStoreDefragmentationDefaultImage))
+		Expect(got.Spec.Defragmentation.ActiveDeadlineSeconds).To(Equal(new(int64(3600))))
+		Expect(got.Spec.Defragmentation.JobsHistoryLimit).To(Equal(new(DataStoreDefragmentationDefaultJobsHistoryLimit)))
+		Expect(got.Spec.Defragmentation.QuotaBackendBytes).NotTo(BeNil())
+		Expect(got.Spec.Defragmentation.QuotaBackendBytes.String()).To(Equal(DataStoreDefragmentationDefaultQuotaBackendBytes))
+		Expect(got.IsDefragmentationScheduled()).To(BeTrue())
+	})
+
+	It("keeps a custom image and its pull secrets", func() {
+		ds.Spec.Defragmentation = &DataStoreDefragmentation{
+			Schedule:         new("@daily"),
+			Image:            "registry.example.com/etcd-defrag:v0.48.0",
+			ImagePullSecrets: []corev1.LocalObjectReference{{Name: "registry"}},
+		}
+		Expect(k8sClient.Create(ctx, ds)).To(Succeed())
+
+		var got DataStore
+		Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(ds), &got)).To(Succeed())
+		Expect(got.Spec.Defragmentation.Image).To(Equal("registry.example.com/etcd-defrag:v0.48.0"))
+		Expect(got.Spec.Defragmentation.ImagePullSecrets).To(Equal([]corev1.LocalObjectReference{{Name: "registry"}}))
+	})
+
+	It("accepts the settings without a schedule", func() {
+		ds.Spec.Defragmentation = &DataStoreDefragmentation{ExtraArgs: []string{"--dry-run"}}
+		Expect(k8sClient.Create(ctx, ds)).To(Succeed())
+		Expect(ds.IsDefragmentationScheduled()).To(BeFalse())
+	})
+
+	It("denies the defragmentation with a driver other than etcd", func() {
+		ds.Spec = DataStoreSpec{
+			Driver:    KinePostgreSQLDriver,
+			Endpoints: Endpoints{"postgresql:5432"},
+			BasicAuth: &BasicAuth{
+				Username: ContentRef{Content: []byte("user")},
+				Password: ContentRef{Content: []byte("pass")},
+			},
+			Defragmentation: &DataStoreDefragmentation{Schedule: new("@daily")},
+		}
+
+		err := k8sClient.Create(ctx, ds)
+		Expect(err).To(HaveOccurred())
+		Expect(err.Error()).To(ContainSubstring("defragmentation is supported only with the etcd driver"))
+	})
+
+	It("accepts the rules of the etcd-defrag documentation", func() {
+		for _, rule := range []string{
+			"dbSize > dbQuota*80/100 || dbSize - dbSizeInUse > 200*1024*1024",
+			"dbQuotaUsage > 0.8 || dbSizeFree > 200*1024*1024",
+			"dbSize > dbQuota*80/100 && dbSize - dbSizeInUse > 200*1024*1024",
+		} {
+			candidate := ds.DeepCopy()
+			candidate.Spec.Defragmentation = &DataStoreDefragmentation{Schedule: new("@daily"), Rule: rule}
+			Expect(k8sClient.Create(ctx, candidate)).To(Succeed(), rule)
+			Expect(k8sClient.Delete(ctx, candidate)).To(Succeed())
+		}
+	})
+
+	It("accepts a rule not using the quota", func() {
+		ds.Spec.Defragmentation = &DataStoreDefragmentation{
+			Schedule: new("@daily"),
+			Rule:     "dbSizeFree > 200*1024*1024 && !(dbSizeInUse == 0)",
+		}
+		Expect(k8sClient.Create(ctx, ds)).To(Succeed())
+	})
+
+	It("denies a rule with unknown variables", func() {
+		ds.Spec.Defragmentation = &DataStoreDefragmentation{Schedule: new("@daily"), Rule: "dbsize > 1024 || dbSizeFree > 0"}
+
+		err := k8sClient.Create(ctx, ds)
+		Expect(err).To(HaveOccurred())
+		Expect(err.Error()).To(ContainSubstring("the rule can use only the dbSize, dbSizeInUse, dbSizeFree, dbQuota, and dbQuotaUsage variables"))
+	})
+
+	It("denies a rule with unsupported characters", func() {
+		ds.Spec.Defragmentation = &DataStoreDefragmentation{Schedule: new("@daily"), Rule: `dbSize > 0" --insecure-skip-tls-verify`}
+
+		err := k8sClient.Create(ctx, ds)
+		Expect(err).To(HaveOccurred())
+		Expect(err.Error()).To(ContainSubstring("the rule can contain only variables, decimal numbers, operators, parentheses, and spaces"))
+	})
+
+	It("bounds the number of defragmentation Jobs retained", func() {
+		for _, limit := range []int32{0, 101} {
+			candidate := ds.DeepCopy()
+			candidate.Spec.Defragmentation = &DataStoreDefragmentation{Schedule: new("@daily"), JobsHistoryLimit: new(limit)}
+
+			err := k8sClient.Create(ctx, candidate)
+			Expect(err).To(HaveOccurred(), "limit %d", limit)
+			Expect(err.Error()).To(ContainSubstring("spec.defragmentation.jobsHistoryLimit"))
+		}
+
+		ds.Spec.Defragmentation = &DataStoreDefragmentation{Schedule: new("@daily"), JobsHistoryLimit: new(int32(1))}
+		Expect(k8sClient.Create(ctx, ds)).To(Succeed())
+	})
+
+	It("denies an empty schedule", func() {
+		ds.Spec.Defragmentation = &DataStoreDefragmentation{Schedule: new("")}
+
+		err := k8sClient.Create(ctx, ds)
+		Expect(err).To(HaveOccurred())
+		Expect(err.Error()).To(ContainSubstring("spec.defragmentation.schedule"))
+	})
+
+	It("accepts quotaBackendBytes as a quantity, or as a number of bytes", func() {
+		for _, quota := range []any{"8Gi", "8G", "8589934592", int64(8589934592)} {
+			candidate := ds.DeepCopy()
+			candidate.Spec.Defragmentation = &DataStoreDefragmentation{Schedule: new("@daily")}
+
+			obj := defragmentationQuotaObject(candidate, quota)
+			Expect(k8sClient.Create(ctx, obj)).To(Succeed(), "%v", quota)
+
+			var got DataStore
+			Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(obj), &got)).To(Succeed())
+			Expect(got.Spec.Defragmentation.QuotaBackendBytes.Value()).To(BeNumerically(">", 0), "%v", quota)
+			Expect(k8sClient.Delete(ctx, &got)).To(Succeed())
+		}
+	})
+
+	It("denies quotaBackendBytes not being a positive whole number of bytes", func() {
+		for _, quota := range []any{"0", "-1Gi", "500m", "1.5", "16E", int64(0), int64(-1)} {
+			candidate := ds.DeepCopy()
+			candidate.Spec.Defragmentation = &DataStoreDefragmentation{Schedule: new("@daily")}
+
+			err := k8sClient.Create(ctx, defragmentationQuotaObject(candidate, quota))
+			Expect(err).To(HaveOccurred(), "%v", quota)
+			Expect(err.Error()).To(ContainSubstring("quotaBackendBytes must be a positive whole number of bytes, e.g. 8Gi"), "%v", quota)
+		}
+	})
+})
+
+// defragmentationQuotaObject sets the raw quotaBackendBytes value, a string or an integer, as users can write it:
+// the typed client always serializes a resource.Quantity as a string.
+func defragmentationQuotaObject(ds *DataStore, quota any) *unstructured.Unstructured {
+	raw, err := runtime.DefaultUnstructuredConverter.ToUnstructured(ds)
+	Expect(err).NotTo(HaveOccurred())
+
+	obj := &unstructured.Unstructured{Object: raw}
+	obj.SetGroupVersionKind(GroupVersion.WithKind("DataStore"))
+	Expect(unstructured.SetNestedField(obj.Object, quota, "spec", "defragmentation", "quotaBackendBytes")).To(Succeed())
+
+	return obj
+}

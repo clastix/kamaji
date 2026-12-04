@@ -11,7 +11,6 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/util/intstr"
-	"k8s.io/utils/ptr"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 
@@ -81,7 +80,7 @@ var _ = Describe("KubernetesServiceResource AllocateLoadBalancerNodePorts", func
 	})
 
 	It("disables allocation and clears an existing NodePort when set to false", func() {
-		tcp.Spec.ControlPlane.Service.AllocateLoadBalancerNodePorts = ptr.To(false)
+		tcp.Spec.ControlPlane.Service.AllocateLoadBalancerNodePorts = new(false)
 		resource := newResource(existingService())
 
 		Expect(resource.Define(ctx, tcp)).To(Succeed())
@@ -97,7 +96,7 @@ var _ = Describe("KubernetesServiceResource AllocateLoadBalancerNodePorts", func
 	})
 
 	It("clears NodePorts on every port, including additional ports, when set to false", func() {
-		tcp.Spec.ControlPlane.Service.AllocateLoadBalancerNodePorts = ptr.To(false)
+		tcp.Spec.ControlPlane.Service.AllocateLoadBalancerNodePorts = new(false)
 		tcp.Spec.ControlPlane.Service.AdditionalPorts = []kamajiv1alpha1.AdditionalPort{{
 			Name:       "metrics",
 			Protocol:   corev1.ProtocolTCP,
@@ -153,7 +152,7 @@ var _ = Describe("KubernetesServiceResource AllocateLoadBalancerNodePorts", func
 		// produces no diff on DeepEqual, preventing perpetual reconcile churn.
 		tcp.Spec.ControlPlane.Service.AllocateLoadBalancerNodePorts = nil
 		existing := existingService()
-		existing.Spec.AllocateLoadBalancerNodePorts = ptr.To(true) // API server default on a live LB Service
+		existing.Spec.AllocateLoadBalancerNodePorts = new(true) // API server default on a live LB Service
 		resource := newResource(existing)
 
 		Expect(resource.Define(ctx, tcp)).To(Succeed())
@@ -171,7 +170,7 @@ var _ = Describe("KubernetesServiceResource AllocateLoadBalancerNodePorts", func
 		// revert to the Kubernetes LoadBalancer default (true).
 		tcp.Spec.ControlPlane.Service.AllocateLoadBalancerNodePorts = nil
 		existing := existingService()
-		existing.Spec.AllocateLoadBalancerNodePorts = ptr.To(false) // previously disabled
+		existing.Spec.AllocateLoadBalancerNodePorts = new(false) // previously disabled
 		resource := newResource(existing)
 
 		Expect(resource.Define(ctx, tcp)).To(Succeed())
@@ -186,7 +185,7 @@ var _ = Describe("KubernetesServiceResource AllocateLoadBalancerNodePorts", func
 	})
 
 	It("propagates an explicit true and leaves the NodePort untouched", func() {
-		tcp.Spec.ControlPlane.Service.AllocateLoadBalancerNodePorts = ptr.To(true)
+		tcp.Spec.ControlPlane.Service.AllocateLoadBalancerNodePorts = new(true)
 		resource := newResource(existingService())
 
 		Expect(resource.Define(ctx, tcp)).To(Succeed())
@@ -253,7 +252,7 @@ var _ = Describe("KubernetesServiceResource IP families", func() {
 	})
 
 	It("propagates ipFamilyPolicy and ipFamilies verbatim when set", func() {
-		tcp.Spec.ControlPlane.Service.IPFamilyPolicy = ptr.To(corev1.IPFamilyPolicyRequireDualStack)
+		tcp.Spec.ControlPlane.Service.IPFamilyPolicy = new(corev1.IPFamilyPolicyRequireDualStack)
 		tcp.Spec.ControlPlane.Service.IPFamilies = []corev1.IPFamily{corev1.IPv6Protocol, corev1.IPv4Protocol}
 		resource := newResource(existingClusterIPService())
 
@@ -269,7 +268,7 @@ var _ = Describe("KubernetesServiceResource IP families", func() {
 	})
 
 	It("supports an IPv6-only single-stack service", func() {
-		tcp.Spec.ControlPlane.Service.IPFamilyPolicy = ptr.To(corev1.IPFamilyPolicySingleStack)
+		tcp.Spec.ControlPlane.Service.IPFamilyPolicy = new(corev1.IPFamilyPolicySingleStack)
 		tcp.Spec.ControlPlane.Service.IPFamilies = []corev1.IPFamily{corev1.IPv6Protocol}
 		resource := newResource(existingClusterIPService())
 
@@ -290,7 +289,7 @@ var _ = Describe("KubernetesServiceResource IP families", func() {
 		tcp.Spec.ControlPlane.Service.IPFamilyPolicy = nil
 		tcp.Spec.ControlPlane.Service.IPFamilies = nil
 		existing := existingClusterIPService()
-		existing.Spec.IPFamilyPolicy = ptr.To(corev1.IPFamilyPolicySingleStack) // as the API server would default
+		existing.Spec.IPFamilyPolicy = new(corev1.IPFamilyPolicySingleStack) // as the API server would default
 		existing.Spec.IPFamilies = []corev1.IPFamily{corev1.IPv4Protocol}
 		resource := newResource(existing)
 
