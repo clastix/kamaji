@@ -9,28 +9,27 @@ import (
 
 	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
-	"k8s.io/utils/ptr"
 
 	kamajiv1alpha1 "github.com/clastix/kamaji/api/v1alpha1"
 )
 
 func TestMigrateSetSecurityContext(t *testing.T) {
 	defaultPod := &corev1.PodSecurityContext{
-		RunAsNonRoot:   ptr.To(true),
+		RunAsNonRoot:   new(true),
 		SeccompProfile: &corev1.SeccompProfile{Type: corev1.SeccompProfileTypeRuntimeDefault},
 	}
 	defaultContainer := &corev1.SecurityContext{
-		AllowPrivilegeEscalation: ptr.To(false),
+		AllowPrivilegeEscalation: new(false),
 		Capabilities:             &corev1.Capabilities{Drop: []corev1.Capability{"ALL"}},
 	}
 	customPod := &corev1.PodSecurityContext{
-		RunAsUser:  ptr.To[int64](1000),
-		RunAsGroup: ptr.To[int64](1000),
-		FSGroup:    ptr.To[int64](1000),
+		RunAsUser:  new(int64(1000)),
+		RunAsGroup: new(int64(1000)),
+		FSGroup:    new(int64(1000)),
 	}
 	customContainer := &corev1.SecurityContext{
-		ReadOnlyRootFilesystem: ptr.To(true),
-		RunAsNonRoot:           ptr.To(true),
+		ReadOnlyRootFilesystem: new(true),
+		RunAsNonRoot:           new(true),
 	}
 
 	tests := []struct {

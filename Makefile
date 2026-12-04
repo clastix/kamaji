@@ -153,7 +153,9 @@ $(ENVTEST): $(LOCALBIN)
 ##@ Development
 
 rbac: controller-gen yq
-	$(CONTROLLER_GEN) rbac:roleName=manager-role paths="./..." output:stdout | $(YQ) '.rules' > ./charts/kamaji/controller-gen/clusterrole.yaml
+	$(CONTROLLER_GEN) rbac:roleName=manager-role paths="./..." output:stdout | $(YQ) 'select(.kind == "ClusterRole") | .rules' > ./charts/kamaji/controller-gen/clusterrole.yaml
+	# The namespace of the namespaced markers is a placeholder: the chart creates the Role in its release namespace.
+	$(CONTROLLER_GEN) rbac:roleName=manager-role paths="./..." output:stdout | $(YQ) 'select(.kind == "Role") | .rules' > ./charts/kamaji/controller-gen/role.yaml
 
 webhook: controller-gen yq
 	$(CONTROLLER_GEN) webhook paths="./..." output:stdout | $(YQ) 'select(documentIndex == 0) | .webhooks' > ./charts/kamaji/controller-gen/mutating-webhook.yaml

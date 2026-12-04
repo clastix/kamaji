@@ -8,7 +8,6 @@ import (
 
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/utils/ptr"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 )
 
@@ -146,7 +145,7 @@ func TestDeclaredControlPlaneAddress(t *testing.T) {
 
 	headless := func(mutate func(*TenantControlPlane)) *TenantControlPlane {
 		t := &TenantControlPlane{ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: ns}}
-		t.Spec.ControlPlane.Service.Headless = ptr.To(true)
+		t.Spec.ControlPlane.Service.Headless = new(true)
 		mutate(t)
 
 		return t

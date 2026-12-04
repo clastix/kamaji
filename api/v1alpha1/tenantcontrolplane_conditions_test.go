@@ -9,7 +9,6 @@ import (
 
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/utils/ptr"
 )
 
 func TestSetReadyCondition(t *testing.T) {
@@ -20,15 +19,15 @@ func TestSetReadyCondition(t *testing.T) {
 		expectedReason string
 	}{
 		{name: "not reconciled yet", status: nil, expectedStatus: metav1.ConditionUnknown, expectedReason: "Unknown"},
-		{name: "ready", status: ptr.To(VersionReady), expectedStatus: metav1.ConditionTrue, expectedReason: "Ready"},
-		{name: "write limited", status: ptr.To(VersionWriteLimited), expectedStatus: metav1.ConditionTrue, expectedReason: "WriteLimited"},
-		{name: "provisioning", status: ptr.To(VersionProvisioning), expectedStatus: metav1.ConditionFalse, expectedReason: "Provisioning"},
-		{name: "upgrading", status: ptr.To(VersionUpgrading), expectedStatus: metav1.ConditionFalse, expectedReason: "Upgrading"},
-		{name: "migrating", status: ptr.To(VersionMigrating), expectedStatus: metav1.ConditionFalse, expectedReason: "Migrating"},
-		{name: "ca rotating", status: ptr.To(VersionCARotating), expectedStatus: metav1.ConditionFalse, expectedReason: "CertificateAuthorityRotating"},
-		{name: "sleeping", status: ptr.To(VersionSleeping), expectedStatus: metav1.ConditionFalse, expectedReason: "Sleeping"},
-		{name: "not ready", status: ptr.To(VersionNotReady), expectedStatus: metav1.ConditionFalse, expectedReason: "NotReady"},
-		{name: "unknown", status: ptr.To(VersionUnknown), expectedStatus: metav1.ConditionFalse, expectedReason: "Unknown"},
+		{name: "ready", status: new(VersionReady), expectedStatus: metav1.ConditionTrue, expectedReason: "Ready"},
+		{name: "write limited", status: new(VersionWriteLimited), expectedStatus: metav1.ConditionTrue, expectedReason: "WriteLimited"},
+		{name: "provisioning", status: new(VersionProvisioning), expectedStatus: metav1.ConditionFalse, expectedReason: "Provisioning"},
+		{name: "upgrading", status: new(VersionUpgrading), expectedStatus: metav1.ConditionFalse, expectedReason: "Upgrading"},
+		{name: "migrating", status: new(VersionMigrating), expectedStatus: metav1.ConditionFalse, expectedReason: "Migrating"},
+		{name: "ca rotating", status: new(VersionCARotating), expectedStatus: metav1.ConditionFalse, expectedReason: "CertificateAuthorityRotating"},
+		{name: "sleeping", status: new(VersionSleeping), expectedStatus: metav1.ConditionFalse, expectedReason: "Sleeping"},
+		{name: "not ready", status: new(VersionNotReady), expectedStatus: metav1.ConditionFalse, expectedReason: "NotReady"},
+		{name: "unknown", status: new(VersionUnknown), expectedStatus: metav1.ConditionFalse, expectedReason: "Unknown"},
 	}
 
 	for _, tt := range tests {
@@ -65,7 +64,7 @@ func TestSetReadyCondition(t *testing.T) {
 
 func TestSetReadyConditionTransitions(t *testing.T) {
 	tcp := &TenantControlPlane{}
-	tcp.Status.Kubernetes.Version.Status = ptr.To(VersionProvisioning)
+	tcp.Status.Kubernetes.Version.Status = new(VersionProvisioning)
 	tcp.SetReadyCondition()
 
 	past := metav1.NewTime(time.Now().Add(-time.Hour))
@@ -79,7 +78,7 @@ func TestSetReadyConditionTransitions(t *testing.T) {
 	}
 
 	// Status flip: the transition time must be updated, and only one Ready condition must exist.
-	tcp.Status.Kubernetes.Version.Status = ptr.To(VersionReady)
+	tcp.Status.Kubernetes.Version.Status = new(VersionReady)
 	tcp.SetReadyCondition()
 
 	if len(tcp.Status.Conditions) != 1 {
@@ -95,7 +94,7 @@ func TestSetReadyConditionDuringSpecChange(t *testing.T) {
 	// Generation 3 has been fully reconciled and is Ready.
 	tcp := &TenantControlPlane{ObjectMeta: metav1.ObjectMeta{Generation: 3}}
 	tcp.Status.ObservedGeneration = 3
-	tcp.Status.Kubernetes.Version.Status = ptr.To(VersionReady)
+	tcp.Status.Kubernetes.Version.Status = new(VersionReady)
 	tcp.SetReadyCondition()
 
 	// A spec change (e.g. networkProfile.port) bumps the generation, then an unrelated resource
