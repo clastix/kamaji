@@ -10,7 +10,6 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
-	"k8s.io/utils/ptr"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
@@ -35,7 +34,7 @@ func TestReconcileFailedAnnotationStopsSootManager(t *testing.T) {
 			Finalizers:  []string{finalizers.SootFinalizer},
 		},
 	}
-	tcp.Status.Kubernetes.Version.Status = ptr.To(kamajiv1alpha1.VersionReady)
+	tcp.Status.Kubernetes.Version.Status = new(kamajiv1alpha1.VersionReady)
 
 	cl := fake.NewClientBuilder().WithScheme(scheme).WithObjects(tcp).Build()
 

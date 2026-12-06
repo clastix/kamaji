@@ -78,6 +78,14 @@
 - apiGroups:
     - kamaji.clastix.io
   resources:
+    - datastores/finalizers
+    - kubeconfiggenerators/finalizers
+    - tenantcontrolplanes/finalizers
+  verbs:
+    - update
+- apiGroups:
+    - kamaji.clastix.io
+  resources:
     - datastores/status
     - kubeconfiggenerators/status
     - tenantcontrolplanes/status
@@ -96,13 +104,6 @@
     - patch
     - update
     - watch
-- apiGroups:
-    - kamaji.clastix.io
-  resources:
-    - kubeconfiggenerators/finalizers
-    - tenantcontrolplanes/finalizers
-  verbs:
-    - update
 - apiGroups:
     - networking.k8s.io
   resources:

@@ -11,7 +11,6 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/util/intstr"
-	"k8s.io/utils/ptr"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
@@ -115,11 +114,11 @@ var _ = Describe("Konnectivity ServiceResource", func() {
 				Type: corev1.ServiceTypeLoadBalancer,
 				Ports: []corev1.ServicePort{
 					{Name: "kube-apiserver", Protocol: corev1.ProtocolTCP, Port: 6443, TargetPort: intstr.FromInt32(6443), NodePort: 30147},
-					{Name: "talos-trustd", Protocol: corev1.ProtocolTCP, AppProtocol: ptr.To("grpc"), Port: additionalPort, TargetPort: intstr.FromInt32(additionalPort), NodePort: additionalNodePort},
+					{Name: "talos-trustd", Protocol: corev1.ProtocolTCP, AppProtocol: new("grpc"), Port: additionalPort, TargetPort: intstr.FromInt32(additionalPort), NodePort: additionalNodePort},
 				},
 			},
 		})
-		tcp.Spec.ControlPlane.Service.AdditionalPorts[0].AppProtocol = ptr.To("grpc")
+		tcp.Spec.ControlPlane.Service.AdditionalPorts[0].AppProtocol = new("grpc")
 
 		reconcile()
 
@@ -128,7 +127,7 @@ var _ = Describe("Konnectivity ServiceResource", func() {
 		Expect(svc.Spec.Ports[1].Port).To(Equal(konnectivityPort))
 		Expect(svc.Spec.Ports[1].AppProtocol).To(BeNil(), "the konnectivity port must not inherit fields of the additional port")
 		Expect(svc.Spec.Ports[1].NodePort).To(BeZero())
-		Expect(svc.Spec.Ports[2].AppProtocol).To(Equal(ptr.To("grpc")))
+		Expect(svc.Spec.Ports[2].AppProtocol).To(Equal(new("grpc")))
 	})
 
 	It("updates the konnectivity port by name and reports it in the status", func() {

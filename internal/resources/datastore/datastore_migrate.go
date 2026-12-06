@@ -235,7 +235,7 @@ func (d *Migrate) setSecurityContext() {
 	d.job.Spec.Template.Spec.SecurityContext = migration.PodSecurityContext
 	if d.job.Spec.Template.Spec.SecurityContext == nil {
 		d.job.Spec.Template.Spec.SecurityContext = &corev1.PodSecurityContext{
-			RunAsNonRoot:   ptr.To(true),
+			RunAsNonRoot:   new(true),
 			SeccompProfile: &corev1.SeccompProfile{Type: corev1.SeccompProfileTypeRuntimeDefault},
 		}
 	}
@@ -243,7 +243,7 @@ func (d *Migrate) setSecurityContext() {
 	d.job.Spec.Template.Spec.Containers[0].SecurityContext = migration.SecurityContext
 	if d.job.Spec.Template.Spec.Containers[0].SecurityContext == nil {
 		d.job.Spec.Template.Spec.Containers[0].SecurityContext = &corev1.SecurityContext{
-			AllowPrivilegeEscalation: ptr.To(false),
+			AllowPrivilegeEscalation: new(false),
 			Capabilities:             &corev1.Capabilities{Drop: []corev1.Capability{"ALL"}},
 		}
 	}

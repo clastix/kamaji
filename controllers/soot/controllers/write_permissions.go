@@ -83,7 +83,7 @@ func (r *WritePermissions) createOrUpdate(ctx context.Context, writePermissions 
 			{
 				Name: "leases.write-permissions.kamaji.clastix.io",
 				ClientConfig: admissionregistrationv1.WebhookClientConfig{
-					URL:      ptr.To(fmt.Sprintf("https://%s.%s.svc:443/write-permission", r.WebhookServiceName, r.WebhookNamespace)),
+					URL:      new(fmt.Sprintf("https://%s.%s.svc:443/write-permission", r.WebhookServiceName, r.WebhookNamespace)),
 					CABundle: r.WebhookCABundle,
 				},
 				Rules: []admissionregistrationv1.RuleWithOperations{
@@ -96,12 +96,12 @@ func (r *WritePermissions) createOrUpdate(ctx context.Context, writePermissions 
 							APIGroups:   []string{"*"},
 							APIVersions: []string{"*"},
 							Resources:   []string{"*"},
-							Scope:       ptr.To(admissionregistrationv1.NamespacedScope),
+							Scope:       new(admissionregistrationv1.NamespacedScope),
 						},
 					},
 				},
-				FailurePolicy: ptr.To(admissionregistrationv1.Fail),
-				MatchPolicy:   ptr.To(admissionregistrationv1.Equivalent),
+				FailurePolicy: new(admissionregistrationv1.Fail),
+				MatchPolicy:   new(admissionregistrationv1.Equivalent),
 				NamespaceSelector: &metav1.LabelSelector{
 					MatchExpressions: []metav1.LabelSelectorRequirement{
 						{
@@ -113,13 +113,13 @@ func (r *WritePermissions) createOrUpdate(ctx context.Context, writePermissions 
 						},
 					},
 				},
-				SideEffects:             ptr.To(admissionregistrationv1.SideEffectClassNoneOnDryRun),
+				SideEffects:             new(admissionregistrationv1.SideEffectClassNoneOnDryRun),
 				AdmissionReviewVersions: []string{"v1"},
 			},
 			{
 				Name: "catchall.write-permissions.kamaji.clastix.io",
 				ClientConfig: admissionregistrationv1.WebhookClientConfig{
-					URL:      ptr.To(fmt.Sprintf("https://%s.%s.svc:443/write-permission", r.WebhookServiceName, r.WebhookNamespace)),
+					URL:      new(fmt.Sprintf("https://%s.%s.svc:443/write-permission", r.WebhookServiceName, r.WebhookNamespace)),
 					CABundle: r.WebhookCABundle,
 				},
 				Rules: []admissionregistrationv1.RuleWithOperations{
@@ -145,12 +145,12 @@ func (r *WritePermissions) createOrUpdate(ctx context.Context, writePermissions 
 							APIGroups:   []string{"*"},
 							APIVersions: []string{"*"},
 							Resources:   []string{"*"},
-							Scope:       ptr.To(admissionregistrationv1.AllScopes),
+							Scope:       new(admissionregistrationv1.AllScopes),
 						},
 					},
 				},
-				FailurePolicy: ptr.To(admissionregistrationv1.Fail),
-				MatchPolicy:   ptr.To(admissionregistrationv1.Equivalent),
+				FailurePolicy: new(admissionregistrationv1.Fail),
+				MatchPolicy:   new(admissionregistrationv1.Equivalent),
 				NamespaceSelector: &metav1.LabelSelector{
 					MatchExpressions: []metav1.LabelSelectorRequirement{
 						{
@@ -163,7 +163,7 @@ func (r *WritePermissions) createOrUpdate(ctx context.Context, writePermissions 
 						},
 					},
 				},
-				SideEffects:             ptr.To(admissionregistrationv1.SideEffectClassNoneOnDryRun),
+				SideEffects:             new(admissionregistrationv1.SideEffectClassNoneOnDryRun),
 				TimeoutSeconds:          nil,
 				AdmissionReviewVersions: []string{"v1"},
 			},
@@ -190,7 +190,7 @@ func (r *WritePermissions) cleanup(ctx context.Context) error {
 func (r *WritePermissions) SetupWithManager(mgr manager.Manager) error {
 	return controllerruntime.NewControllerManagedBy(mgr).
 		Named(r.ControllerName).
-		WithOptions(controller.TypedOptions[reconcile.Request]{SkipNameValidation: ptr.To(true)}).
+		WithOptions(controller.TypedOptions[reconcile.Request]{SkipNameValidation: new(true)}).
 		For(&admissionregistrationv1.ValidatingWebhookConfiguration{}, builder.WithPredicates(predicate.NewPredicateFuncs(func(object client.Object) bool {
 			return object.GetName() == r.object().GetName()
 		}))).

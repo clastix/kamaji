@@ -37,3 +37,8 @@ func (in *ContentRef) GetContent(ctx context.Context, client client.Client) ([]b
 
 	return v, nil
 }
+
+// IsDefragmentationScheduled returns true when the etcd members backing the DataStore must be periodically defragmented.
+func (in *DataStore) IsDefragmentationScheduled() bool {
+	return in.Spec.Driver == EtcdDriver && in.Spec.Defragmentation != nil && in.Spec.Defragmentation.Schedule != nil
+}

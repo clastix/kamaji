@@ -6,7 +6,6 @@ package utilities
 import (
 	"testing"
 
-	"k8s.io/utils/ptr"
 	v1 "sigs.k8s.io/gateway-api/apis/v1"
 )
 
@@ -22,7 +21,7 @@ func TestGetControlPlaneAddressAndPortFromGateway(t *testing.T) {
 		{
 			name:        "use provided port from first parent reference",
 			hostname:    v1.Hostname("gateway.example.com"),
-			parentRefs:  []v1.ParentReference{{Port: ptr.To(v1.PortNumber(443))}},
+			parentRefs:  []v1.ParentReference{{Port: new(v1.PortNumber(443))}},
 			defaultPort: 6443,
 			wantAddr:    "gateway.example.com",
 			wantPort:    443,
