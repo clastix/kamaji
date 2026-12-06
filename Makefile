@@ -22,6 +22,10 @@ ENVTEST_VERSION ?= release-0.19
 # Image URL to use all building/pushing image targets
 CONTAINER_REPOSITORY ?= docker.io/clastix/kamaji
 
+# KAMAJI_ETCD_VERSION is the kamaji-etcd Helm chart version installed by the datastore-etcd target:
+# it must match the kamaji-etcd dependency of the Kamaji Helm chart, the managed defragmentation requires v0.19.0.
+KAMAJI_ETCD_VERSION ?= 0.19.0
+
 # Get the currently used golang install path (in GOPATH/bin, unless GOBIN is set)
 ifeq (,$(shell go env GOBIN))
 GOBIN=$(shell go env GOPATH)/bin
@@ -217,7 +221,7 @@ datastore-postgres:
 	$(MAKE) NAME=gold _datastore-postgres
 
 _datastore-etcd:
-	$(HELM) upgrade --install etcd-$(NAME) clastix/kamaji-etcd --create-namespace -n $(NAMESPACE) --set datastore.enabled=true --set fullnameOverride=etcd-$(NAME) $(EXTRA_ARGS)
+	$(HELM) upgrade --install etcd-$(NAME) clastix/kamaji-etcd --version $(KAMAJI_ETCD_VERSION) --create-namespace -n $(NAMESPACE) --set datastore.enabled=true --set fullnameOverride=etcd-$(NAME) $(EXTRA_ARGS)
 
 _datastore-nats:
 	$(MAKE) NAME=$(NAME) NAMESPACE=nats-system -C deploy/kine/nats nats
