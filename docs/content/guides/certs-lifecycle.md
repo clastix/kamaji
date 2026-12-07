@@ -138,3 +138,12 @@ This operation is intended to be performed manually since a new Certificate Auth
 as well as of the nodes: in such a case, you will need to distribute the new Certificate Authority and the new nodes certificates.
 
 Given the sensibility of such operation, the `Secret` controller will not check the _CA_, which is offering validity of 10 years as `kubeadm` default values. 
+
+## Key algorithm
+
+By default, Kamaji generates every Tenant Control Plane key as RSA-2048, the `kubeadm` default.
+Larger keys can be requested with the Kamaji CLI flag `--key-algorithm`, or the Helm value `keyAlgorithm`: `RSA-3072` or `RSA-4096`.
+
+ECDSA is not supported, since the same setting picks the service account key, which Kamaji requires to be RSA.
+
+Changing the algorithm doesn't replace the existing keys: each certificate gets the new algorithm when it is next rotated, either automatically before its expiration, or manually with the `certs.kamaji.clastix.io/rotate` annotation.

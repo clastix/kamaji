@@ -8,6 +8,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 	kubeproxyconfig "k8s.io/kube-proxy/config/v1alpha1"
+	kubeadmapi "k8s.io/kubernetes/cmd/kubeadm/app/apis/kubeadm"
 	"k8s.io/kubernetes/cmd/kubeadm/app/componentconfigs"
 )
 
@@ -58,4 +59,27 @@ func TestGetKubeadmInitConfigurationFromMapDefaultsKubeProxyClusterCIDR(t *testi
 			require.Equal(t, testCase.expected, proxyConfig.ClusterCIDR)
 		})
 	}
+}
+
+// An explicit RSA-2048 must store the same configuration as an unset algorithm,
+// so the --key-algorithm default changes nothing for existing tenants.
+func TestGetKubeadmInitConfigurationMapDefaultEncryptionAlgorithm(t *testing.T) {
+	created, err := CreateKubeadmInitConfiguration(Parameters{
+		TenantControlPlaneName:      "tenant",
+		TenantControlPlaneNamespace: "default",
+		TenantControlPlaneAddress:   "192.0.2.1",
+		TenantControlPlanePort:      6443,
+		TenantControlPlaneVersion:   "v1.36.1",
+		ETCDs:                       []string{"http://etcd.default.svc:2379"},
+	})
+	require.NoError(t, err)
+
+	unset, err := GetKubeadmInitConfigurationMap(*created)
+	require.NoError(t, err)
+
+	created.InitConfiguration.EncryptionAlgorithm = kubeadmapi.EncryptionAlgorithmRSA2048
+
+	explicit, err := GetKubeadmInitConfigurationMap(*created)
+	require.NoError(t, err)
+	require.Equal(t, unset, explicit)
 }

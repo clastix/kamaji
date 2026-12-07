@@ -20,6 +20,7 @@ import (
 	"k8s.io/client-go/discovery"
 	"k8s.io/client-go/rest"
 	"k8s.io/klog/v2"
+	kubeadmapi "k8s.io/kubernetes/cmd/kubeadm/app/apis/kubeadm"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/cache"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -34,6 +35,7 @@ import (
 	"github.com/clastix/kamaji/controllers/soot"
 	"github.com/clastix/kamaji/internal"
 	"github.com/clastix/kamaji/internal/builders/controlplane"
+	"github.com/clastix/kamaji/internal/crypto"
 	"github.com/clastix/kamaji/internal/metrics"
 	"github.com/clastix/kamaji/internal/utilities"
 	"github.com/clastix/kamaji/internal/webhook"
@@ -86,6 +88,7 @@ func NewCmd(scheme *runtime.Scheme) *cobra.Command {
 		disableTelemetry              bool
 		enableGatewayAPI              bool
 		certificateExpirationDeadline time.Duration
+		keyAlgorithm                  string
 
 		webhookCAPath string
 	)
@@ -106,6 +109,10 @@ func NewCmd(scheme *runtime.Scheme) *cobra.Command {
 
 			if certificateExpirationDeadline < 24*time.Hour {
 				return fmt.Errorf("certificate expiration deadline must be at least 24 hours")
+			}
+
+			if err = crypto.ValidateKeyAlgorithm(kubeadmapi.EncryptionAlgorithmType(keyAlgorithm)); err != nil {
+				return fmt.Errorf("--key-algorithm: %w", err)
 			}
 
 			if webhookCABundle, err = os.ReadFile(webhookCAPath); err != nil {
@@ -219,6 +226,7 @@ func NewCmd(scheme *runtime.Scheme) *cobra.Command {
 					KineContainerImage:      kineImage,
 					TmpBaseDirectory:        tmpDirectory,
 					CertExpirationThreshold: certificateExpirationDeadline,
+					KeyAlgorithm:            kubeadmapi.EncryptionAlgorithmType(keyAlgorithm),
 				},
 				ReconcileTimeout:        controllerReconcileTimeout,
 				CertificateChan:         certChannel,
@@ -394,6 +402,7 @@ func NewCmd(scheme *runtime.Scheme) *cobra.Command {
 	cmd.Flags().BoolVar(&enableGatewayAPI, "enable-gateway-api", false, "Enable the Gateway API support: the Gateway API CRDs must be installed before Kamaji starts.")
 	cmd.Flags().BoolVar(&disableTelemetry, "disable-telemetry", false, "Disable the analytics traces collection.")
 	cmd.Flags().DurationVar(&certificateExpirationDeadline, "certificate-expiration-deadline", 24*time.Hour, "Define the deadline upon certificate expiration to start the renewal process, cannot be less than a 24 hours.")
+	cmd.Flags().StringVar(&keyAlgorithm, "key-algorithm", string(kubeadmapi.EncryptionAlgorithmRSA2048), "Algorithm of the keys generated for Tenant Control Planes: RSA-2048, RSA-3072, or RSA-4096. Existing keys are kept until their certificate is rotated.")
 
 	cobra.OnInitialize(func() {
 		viper.AutomaticEnv()
