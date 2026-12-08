@@ -86,26 +86,18 @@ func (k *KonnectivityAgent) Reconcile(ctx context.Context, _ reconcile.Request) 
 }
 
 func (k *KonnectivityAgent) SetupWithManager(mgr manager.Manager) error {
+	isAgent := predicate.NewPredicateFuncs(func(object client.Object) bool {
+		return object.GetName() == konnectivity.AgentName && object.GetNamespace() == konnectivity.AgentNamespace
+	})
+
 	return controllerruntime.NewControllerManagedBy(mgr).
 		Named(k.ControllerName).
 		WithOptions(controller.TypedOptions[reconcile.Request]{SkipNameValidation: new(true)}).
-		For(&appsv1.DaemonSet{}, builder.WithPredicates(predicate.NewPredicateFuncs(func(object client.Object) bool {
-			return object.GetName() == konnectivity.AgentName && object.GetNamespace() == konnectivity.AgentNamespace
-		}))).
-		Watches(&corev1.ServiceAccount{}, handler.EnqueueRequestsFromMapFunc(func(_ context.Context, object client.Object) []reconcile.Request {
-			if object.GetName() == konnectivity.AgentName && object.GetNamespace() == konnectivity.AgentNamespace {
-				return []reconcile.Request{
-					{
-						NamespacedName: types.NamespacedName{
-							Namespace: object.GetNamespace(),
-							Name:      object.GetName(),
-						},
-					},
-				}
-			}
-
-			return nil
-		})).
+		// The agent runs as a DaemonSet or a Deployment depending on the agent mode, and
+		// carries no owner reference, so both kinds are watched by name.
+		For(&appsv1.DaemonSet{}, builder.WithPredicates(isAgent)).
+		Watches(&appsv1.Deployment{}, &handler.EnqueueRequestForObject{}, builder.WithPredicates(isAgent)).
+		Watches(&corev1.ServiceAccount{}, &handler.EnqueueRequestForObject{}, builder.WithPredicates(isAgent)).
 		Watches(&v1.ClusterRoleBinding{}, handler.EnqueueRequestsFromMapFunc(func(_ context.Context, object client.Object) []reconcile.Request {
 			if object.GetName() == konnectivity.CertCommonName {
 				return []reconcile.Request{
