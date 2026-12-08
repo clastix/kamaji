@@ -515,6 +515,16 @@ type AddonsSpec struct {
 	KubeProxy *AddonSpec `json:"kubeProxy,omitempty"`
 }
 
+// SecuritySpec groups the security settings of the Tenant Control Plane.
+type SecuritySpec struct {
+	// PKI configures the Tenant Control Plane certificates and keys.
+	//+kubebuilder:default={}
+	PKI PKISpec `json:"pki,omitempty"`
+}
+
+// PKISpec configures the Tenant Control Plane certificates and keys.
+type PKISpec struct{}
+
 type Permissions struct {
 	BlockCreate bool `json:"blockCreation,omitempty"`
 	BlockUpdate bool `json:"blockUpdate,omitempty"`
@@ -588,6 +598,9 @@ type TenantControlPlaneSpec struct {
 	NetworkProfile NetworkProfileSpec `json:"networkProfile,omitempty"`
 	// Addons contain which addons are enabled
 	Addons AddonsSpec `json:"addons,omitempty"`
+	// Security contains the security settings of the Tenant Control Plane.
+	//+kubebuilder:default={}
+	Security SecuritySpec `json:"security,omitempty"`
 }
 
 //+kubebuilder:object:root=true

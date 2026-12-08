@@ -9050,6 +9050,15 @@ versions:
                       - message: serviceCidrs must not contain two CIDRs of the same IP family
                         rule: size(self) < 2 || cidr(self[0]).ip().family() != cidr(self[1]).ip().family()
                 type: object
+              security:
+                default: {}
+                description: Security contains the security settings of the Tenant Control Plane.
+                properties:
+                  pki:
+                    default: {}
+                    description: PKI configures the Tenant Control Plane certificates and keys.
+                    type: object
+                type: object
               writePermissions:
                 description: |-
                   WritePermissions allows to select which operations (create, delete, update) must be blocked:

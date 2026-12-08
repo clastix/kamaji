@@ -36278,6 +36278,15 @@ DataStoreUsername by concatenating the namespace and name of the TenantControlPl
         </td>
         <td>false</td>
       </tr><tr>
+        <td><b><a href="#tenantcontrolplanespecsecurity">security</a></b></td>
+        <td>object</td>
+        <td>
+          Security contains the security settings of the Tenant Control Plane.<br/>
+          <br/>
+            <i>Default</i>: map[]<br/>
+        </td>
+        <td>false</td>
+      </tr><tr>
         <td><b><a href="#tenantcontrolplanespecwritepermissions">writePermissions</a></b></td>
         <td>object</td>
         <td>
@@ -53715,6 +53724,33 @@ Deprecated: use ServiceCIDRs instead.<br/>
           Service CIDRs for Kubernetes Services.
 Supports single-stack and dual-stack configurations.
 When specified, this field takes precedence over ServiceCIDR.<br/>
+        </td>
+        <td>false</td>
+      </tr></tbody>
+</table>
+
+
+<span id="tenantcontrolplanespecsecurity">`TenantControlPlane.spec.security`</span>
+
+
+Security contains the security settings of the Tenant Control Plane.
+
+<table>
+    <thead>
+        <tr>
+            <th>Name</th>
+            <th>Type</th>
+            <th>Description</th>
+            <th>Required</th>
+        </tr>
+    </thead>
+    <tbody><tr>
+        <td><b>pki</b></td>
+        <td>object</td>
+        <td>
+          PKI configures the Tenant Control Plane certificates and keys.<br/>
+          <br/>
+            <i>Default</i>: map[]<br/>
         </td>
         <td>false</td>
       </tr></tbody>
