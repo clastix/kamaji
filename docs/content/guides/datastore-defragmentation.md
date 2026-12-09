@@ -180,7 +180,7 @@ The `quotaBackendBytes` field is the storage quota of the `etcd` members, and it
 
 It's a [quantity](https://kubernetes.io/docs/reference/kubernetes-api/common-definitions/quantity/), such as `16Gi`, or a number of bytes, such as `17179869184`, and it must be a positive whole number of bytes.
 
-### Image, scheduling, and further arguments
+### Image, resources, scheduling, and further arguments
 
 | Field                                 | Description                                                                                                          |
 |---------------------------------------|----------------------------------------------------------------------------------------------------------------------|
@@ -188,11 +188,14 @@ It's a [quantity](https://kubernetes.io/docs/reference/kubernetes-api/common-def
 | `imagePullSecrets`                    | Secrets pulling the image, which must exist in the Kamaji namespace                                                  |
 | `activeDeadlineSeconds`               | Duration a defragmentation `Job` can be active, pending included, `3600` by default                                  |
 | `jobsHistoryLimit`                    | Number of the most recent defragmentation `Jobs` retained, regardless of their outcome, `10` by default, up to `100` |
+| `resources`                           | Requests and limits of the etcd-defrag container, none by default; resource claims aren't supported                  |
 | `nodeSelector`, `tolerations`, `affinity` | Scheduling constraints of the defragmentation `Pod`                                                              |
 | `podSecurityContext`, `securityContext`   | Security contexts of the defragmentation `Pod`, and of its container: by default, compliant with the `restricted` Pod Security Standard |
 | `extraArgs`                           | Further [etcd-defrag arguments](https://github.com/ahrtr/etcd-defrag#usage), such as `--command-timeout` for large databases |
 
 The `Pod` doesn't talk to the Kubernetes API server: its service account token isn't mounted. It needs to reach the `etcd` endpoints of the `DataStore` from the Kamaji namespace, network policies included.
+
+etcd-defrag only drives the defragmentation, which every `etcd` member carries out on its own, so its container needs few resources. Without `resources`, it declares no requests or limits: a `ResourceQuota` on CPU or memory in the Kamaji namespace then rejects its `Pod`, unless a `LimitRange` provides default ones.
 
 Kamaji manages the following etcd-defrag arguments:
 
@@ -207,6 +210,22 @@ Kamaji manages the following etcd-defrag arguments:
 | `--defrag-rule`                           | The `rule` field, when set                                                                             |
 
 Kamaji runs etcd-defrag with `--continue-on-error=false`: since a member keeps being defragmented even when etcd-defrag gives up on it, moving to the next one could leave the cluster without quorum. As the last occurrence of a flag wins, `extraArgs` can override it, as the other arguments managed by Kamaji, except `--endpoints`, whose values are appended to the `DataStore` endpoints.
+
+#### Clusters with control plane nodes only
+
+The defragmentation `Pod` has no tolerations by default: on a cluster whose nodes all have the `node-role.kubernetes.io/control-plane:NoSchedule` taint, such as a kubeadm cluster without worker nodes, it stays `Pending`. Since `activeDeadlineSeconds` counts the time spent pending, the `DataStore` reports the `Job` as `Running` until it fails with `DeadlineExceeded`, and the `Job` blocks the following schedules meanwhile. Tolerating the taint lets the `Pod` run on the control plane nodes:
+
+```yaml
+spec:
+  defragmentation:
+    schedule: "0 3 * * 0"
+    tolerations:
+    - key: node-role.kubernetes.io/control-plane
+      operator: Exists
+      effect: NoSchedule
+```
+
+The tolerations apply from the next `Job`, since the `Pod` of a `Job` already pending keeps its own: delete that `Job`, and [run a defragmentation now](#run-a-defragmentation-now) to avoid waiting for the next schedule.
 
 ## Verify the defragmentation
 
@@ -338,6 +357,7 @@ As explained in [Kamaji doesn't run its own scheduler](#kamaji-doesnt-run-its-ow
 | `ReconciliationFailed`: Kamaji cannot create the `Secret` or the `CronJob`   | Kamaji doesn't know its namespace, or lacks the permissions on `CronJobs`                               | Set `--pod-namespace`, or `POD_NAMESPACE`, and check the `kamaji-manager-role` `Role` in the Kamaji namespace |
 | `DefragmentationFailed`: `JobDeleted`                                         | The `Job` was deleted while running, by hand, or along with its `CronJob`                              | None: the next schedule runs a new `Job`, or [run a defragmentation now](#run-a-defragmentation-now)       |
 | `DefragmentationFailed`: `auth: permission denied`                            | The client certificate isn't issued for a user with the `root` role                                     | Use a `root` client certificate: see [Requirements](#requirements)                                          |
+| `DefragmentationRunning` for long, with the defragmentation `Pod` `Pending`  | No node fits the `Pod`, e.g. they all have the control plane taint: the `FailedScheduling` events of the `Pod` report why | Set `tolerations`, `nodeSelector`, or `affinity`: see [Clusters with control plane nodes only](#clusters-with-control-plane-nodes-only) |
 | `DefragmentationFailed`: `DeadlineExceeded`                                   | The `Job` was active, pending included, longer than `activeDeadlineSeconds`                            | Check why the `Pod` was pending, e.g. its image or scheduling constraints, or raise `activeDeadlineSeconds` for large databases |
 | `DefragmentationFailed`: TLS or connection errors                            | The `Pod` cannot reach the `etcd` endpoints, or the copied certificates are no more valid              | Check the network policies of the Kamaji namespace, and that Kamaji is running to copy rotated certificates |
 | The `etcd` cluster still rejects writes with `mvcc: database space exceeded`  | The `NOSPACE` alarm is still raised                                                                     | Disarm it with `etcdctl alarm disarm`: see [Why etcd needs defragmentation](#why-etcd-needs-defragmentation) |

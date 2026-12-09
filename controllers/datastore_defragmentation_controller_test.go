@@ -14,6 +14,7 @@ import (
 
 	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/api/equality"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
 	"k8s.io/apimachinery/pkg/api/resource"
@@ -261,6 +262,62 @@ func TestDataStoreDefragmentationCustomImage(t *testing.T) {
 
 	if image := cronJob.Spec.JobTemplate.Spec.Template.Spec.Containers[0].Image; image != "registry.example.com/etcd-defrag:v0.48.0" {
 		t.Fatalf("container image = %q", image)
+	}
+}
+
+func TestDataStoreDefragmentationResources(t *testing.T) {
+	t.Parallel()
+
+	resources := corev1.ResourceRequirements{
+		Requests: corev1.ResourceList{corev1.ResourceCPU: resource.MustParse("100m"), corev1.ResourceMemory: resource.MustParse("64Mi")},
+		Limits:   corev1.ResourceList{corev1.ResourceMemory: resource.MustParse("128Mi")},
+	}
+
+	ds := newDefragTestDataStore(new("@daily"))
+	ds.Spec.Defragmentation.Resources = resources.DeepCopy()
+
+	cl := newDefragTestClient(t, nil, ds)
+	r := &DataStoreDefragmentation{Client: cl, APIReader: cl, KamajiNamespace: defragTestNamespace}
+	key := types.NamespacedName{Namespace: defragTestNamespace, Name: "defrag-ds-uid"}
+
+	reconcileDefragmentation(t, r)
+
+	var cronJob batchv1.CronJob
+	if err := cl.Get(t.Context(), key, &cronJob); err != nil {
+		t.Fatalf("failed getting the CronJob: %v", err)
+	}
+
+	if got := cronJob.Spec.JobTemplate.Spec.Template.Spec.Containers[0].Resources; !equality.Semantic.DeepEqual(got, resources) {
+		t.Fatalf("container resources = %+v, want %+v", got, resources)
+	}
+
+	resourceVersion := cronJob.GetResourceVersion()
+
+	reconcileDefragmentation(t, r)
+
+	if err := cl.Get(t.Context(), key, &cronJob); err != nil {
+		t.Fatalf("failed getting the CronJob: %v", err)
+	}
+
+	if cronJob.GetResourceVersion() != resourceVersion {
+		t.Fatalf("CronJob updated with unchanged resources, resource version %s, want %s", cronJob.GetResourceVersion(), resourceVersion)
+	}
+
+	got := getDefragTestDataStore(t, cl)
+	got.Spec.Defragmentation.Resources = nil
+
+	if err := cl.Update(t.Context(), got); err != nil {
+		t.Fatalf("failed updating the DataStore: %v", err)
+	}
+
+	reconcileDefragmentation(t, r)
+
+	if err := cl.Get(t.Context(), key, &cronJob); err != nil {
+		t.Fatalf("failed getting the CronJob: %v", err)
+	}
+
+	if got := cronJob.Spec.JobTemplate.Spec.Template.Spec.Containers[0].Resources; !equality.Semantic.DeepEqual(got, corev1.ResourceRequirements{}) {
+		t.Fatalf("container resources = %+v, want none once unset in the DataStore", got)
 	}
 }
 
