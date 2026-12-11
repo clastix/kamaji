@@ -5,6 +5,7 @@ package metrics
 
 import (
 	"context"
+	"slices"
 	"sync"
 	"time"
 
@@ -72,16 +73,9 @@ const (
 	metricsRefreshTimeout = 5 * time.Second
 )
 
+// NewRefreshContext bounds the cache reads performed while serving a scrape.
 func NewRefreshContext() (context.Context, context.CancelFunc) {
 	return context.WithTimeout(context.Background(), metricsRefreshTimeout)
-}
-
-func NewRefreshContextFrom(ctx context.Context) (context.Context, context.CancelFunc) {
-	if ctx == nil {
-		ctx = context.Background()
-	}
-
-	return context.WithTimeout(ctx, metricsRefreshTimeout)
 }
 
 var readyLabelValues = []string{
@@ -125,15 +119,9 @@ var (
 	defaultRecorder     *Recorder
 )
 
+// Recorder owns the metrics that are set once at start-up.
 type Recorder struct {
-	buildInfo                *prometheus.GaugeVec
-	tenantControlPlaneInfo   *prometheus.GaugeVec
-	tenantControlPlaneStatus *prometheus.GaugeVec
-	datastoreInfo            *prometheus.GaugeVec
-	datastoreStatus          *prometheus.GaugeVec
-	controlPlanesCount       *prometheus.GaugeVec
-	datastoresCount          *prometheus.GaugeVec
-	certificatesCount        *prometheus.GaugeVec
+	buildInfo *prometheus.GaugeVec
 }
 
 func DefaultRecorder() *Recorder {
@@ -142,6 +130,11 @@ func DefaultRecorder() *Recorder {
 	})
 
 	return defaultRecorder
+}
+
+// RegisterBuildInfo registers kamaji_build_info once in the controller-runtime registry.
+func RegisterBuildInfo() {
+	DefaultRecorder()
 }
 
 func NewRecorder(registerer prometheus.Registerer) *Recorder {
@@ -156,60 +149,9 @@ func NewRecorder(registerer prometheus.Registerer) *Recorder {
 			Name:      metricNameInfo,
 			Help:      "Build information for Kamaji.",
 		}, []string{labelVersion, labelCommit, labelDirty, labelRepo, labelBuildTime}),
-		tenantControlPlaneInfo: prometheus.NewGaugeVec(prometheus.GaugeOpts{
-			Namespace: kamajiNamespace,
-			Subsystem: tenantControlPlaneSubsystem,
-			Name:      metricNameInfo,
-			Help:      "Identity and high-level configuration information for TenantControlPlane resources.",
-		}, []string{labelTCPNamespace, labelTCPName, labelKubernetesVer, labelDatastoreDriver, labelAddress, labelExposureStrategy}),
-		tenantControlPlaneStatus: prometheus.NewGaugeVec(prometheus.GaugeOpts{
-			Namespace: kamajiNamespace,
-			Subsystem: tenantControlPlaneSubsystem,
-			Name:      metricNameStatus,
-			Help:      "Current status and readiness of TenantControlPlane resources.",
-		}, []string{labelTCPNamespace, labelTCPName, labelStatus, labelReady}),
-		datastoreInfo: prometheus.NewGaugeVec(prometheus.GaugeOpts{
-			Namespace: kamajiNamespace,
-			Subsystem: datastoreSubsystem,
-			Name:      metricNameInfo,
-			Help:      "Identity and high-level configuration information for DataStore resources.",
-		}, []string{labelDataStoreName, labelDriver}),
-		datastoreStatus: prometheus.NewGaugeVec(prometheus.GaugeOpts{
-			Namespace: kamajiNamespace,
-			Subsystem: datastoreSubsystem,
-			Name:      metricNameStatus,
-			Help:      "Current status and readiness of DataStore resources.",
-		}, []string{labelDataStoreName, labelStatus, labelReady}),
-		controlPlanesCount: prometheus.NewGaugeVec(prometheus.GaugeOpts{
-			Namespace: kamajiNamespace,
-			Subsystem: tenantControlPlanesS,
-			Name:      metricNameCurrent,
-			Help:      "Current number of TenantControlPlane resources by ready flag.",
-		}, []string{labelReady}),
-		datastoresCount: prometheus.NewGaugeVec(prometheus.GaugeOpts{
-			Namespace: kamajiNamespace,
-			Subsystem: datastoresSubsystem,
-			Name:      metricNameCurrent,
-			Help:      "Current number of DataStore resources by name, ready flag and driver.",
-		}, []string{labelDataStoreName, labelReady, labelDriver}),
-		certificatesCount: prometheus.NewGaugeVec(prometheus.GaugeOpts{
-			Namespace: kamajiNamespace,
-			Subsystem: certificatesSubsystem,
-			Name:      metricNameCurrent,
-			Help:      "Current number of certificate Secrets by tcp_namespace, tcp_name, status and strategy.",
-		}, []string{labelTCPNamespace, labelTCPName, labelStatus, labelStrategy}),
 	}
 
-	registerer.MustRegister(
-		recorder.buildInfo,
-		recorder.tenantControlPlaneInfo,
-		recorder.tenantControlPlaneStatus,
-		recorder.datastoreInfo,
-		recorder.datastoreStatus,
-		recorder.controlPlanesCount,
-		recorder.datastoresCount,
-		recorder.certificatesCount,
-	)
+	registerer.MustRegister(recorder.buildInfo)
 
 	recorder.buildInfo.WithLabelValues(
 		kamajiversion.GitTag,
@@ -219,89 +161,22 @@ func NewRecorder(registerer prometheus.Registerer) *Recorder {
 		kamajiversion.BuildTime,
 	).Set(1)
 
-	recorder.SetTenantControlPlanesReadyCounts(NewReadyCounts())
-
 	return recorder
 }
 
-func NewReadyCounts() map[string]int {
-	return map[string]int{
-		ReadyLabelTrue:  0,
-		ReadyLabelFalse: 0,
-	}
-}
-
-func NewSingleDriverReadyCounts(driver string) map[string]map[string]int {
-	return map[string]map[string]int{
-		ReadyLabelTrue: {
-			driver: 0,
-		},
-		ReadyLabelFalse: {
-			driver: 0,
-		},
-	}
-}
-
+// NewCertificateStatusCounts returns a zeroed status by strategy matrix.
 func NewCertificateStatusCounts() map[string]map[string]int {
-	return map[string]map[string]int{
-		CertificateStatusValid: {
-			CertificateStrategyX509:       0,
-			CertificateStrategyKubeconfig: 0,
-		},
-		CertificateStatusExpiring: {
-			CertificateStrategyX509:       0,
-			CertificateStrategyKubeconfig: 0,
-		},
-		CertificateStatusInvalid: {
-			CertificateStrategyX509:       0,
-			CertificateStrategyKubeconfig: 0,
-		},
+	counts := make(map[string]map[string]int, len(certificateStatuses))
+
+	for _, status := range certificateStatuses {
+		counts[status] = make(map[string]int, len(certificateStrategies))
+
+		for _, strategy := range certificateStrategies {
+			counts[status][strategy] = 0
+		}
 	}
-}
 
-func (r *Recorder) SetTenantControlPlanesReadyCounts(counts map[string]int) {
-	for _, ready := range readyLabelValues {
-		r.controlPlanesCount.WithLabelValues(ready).Set(float64(counts[ready]))
-	}
-}
-
-func (r *Recorder) ResetTenantControlPlaneStatus() {
-	r.tenantControlPlaneStatus.Reset()
-}
-
-func (r *Recorder) SetTenantControlPlaneStatus(tcpNamespace, tcpName, status, ready string) {
-	r.tenantControlPlaneStatus.WithLabelValues(tcpNamespace, tcpName, status, ready).Set(1)
-}
-
-func (r *Recorder) ResetDataStoreStatus() {
-	r.datastoreStatus.Reset()
-}
-
-func (r *Recorder) SetDataStoreStatus(datastoreName, status, ready string) {
-	r.datastoreStatus.WithLabelValues(datastoreName, status, ready).Set(1)
-}
-
-func (r *Recorder) ResetTenantControlPlaneInfo() {
-	r.tenantControlPlaneInfo.Reset()
-}
-
-func (r *Recorder) SetTenantControlPlaneInfo(tcpNamespace, tcpName, kubernetesVersion, dataStoreDriver, address, exposureStrategy string) {
-	r.tenantControlPlaneInfo.WithLabelValues(
-		tcpNamespace,
-		tcpName,
-		kubernetesVersion,
-		dataStoreDriver,
-		address,
-		exposureStrategy,
-	).Set(1)
-}
-
-func (r *Recorder) ResetDataStoreInfo() {
-	r.datastoreInfo.Reset()
-}
-
-func (r *Recorder) SetDataStoreInfo(datastoreName, dataStoreDriver string) {
-	r.datastoreInfo.WithLabelValues(datastoreName, dataStoreDriver).Set(1)
+	return counts
 }
 
 func NormalizeTenantControlPlaneStatusLabel(status *kamajiv1alpha1.KubernetesVersionStatus) string {
@@ -309,33 +184,16 @@ func NormalizeTenantControlPlaneStatusLabel(status *kamajiv1alpha1.KubernetesVer
 		return string(kamajiv1alpha1.VersionUnknown)
 	}
 
-	value := string(*status)
-	for _, allowedStatus := range tenantControlPlaneStatuses {
-		if value == allowedStatus {
-			return value
-		}
+	if value := string(*status); slices.Contains(tenantControlPlaneStatuses, value) {
+		return value
 	}
 
 	return string(kamajiv1alpha1.VersionUnknown)
 }
 
-func (r *Recorder) ResetDatastoresReadyAndDriverCounts() {
-	r.datastoresCount.Reset()
-}
-
-func (r *Recorder) SetDatastoresReadyAndDriverCounts(datastoreName string, counts map[string]map[string]int) {
-	for ready, readyCounts := range counts {
-		for driver, value := range readyCounts {
-			r.datastoresCount.WithLabelValues(datastoreName, ready, driver).Set(float64(value))
-		}
-	}
-}
-
 func NormalizeDataStoreDriverLabel(driver kamajiv1alpha1.Driver) string {
-	for _, knownDriver := range datastoreDrivers {
-		if string(driver) == knownDriver {
-			return string(driver)
-		}
+	if slices.Contains(datastoreDrivers, string(driver)) {
+		return string(driver)
 	}
 
 	return DataStoreDriverUnknown
@@ -362,21 +220,4 @@ func NormalizeTenantControlPlaneKubernetesVersionLabel(version string) string {
 	}
 
 	return version
-}
-
-func (r *Recorder) ResetCertificatesStatusCounts() {
-	r.certificatesCount.Reset()
-}
-
-func (r *Recorder) SetCertificatesStatusCounts(tcpNamespace, tcpName string, counts map[string]map[string]int) {
-	for _, status := range certificateStatuses {
-		for _, strategy := range certificateStrategies {
-			value := 0
-			if statusCounts, ok := counts[status]; ok {
-				value = statusCounts[strategy]
-			}
-
-			r.certificatesCount.WithLabelValues(tcpNamespace, tcpName, status, strategy).Set(float64(value))
-		}
-	}
 }

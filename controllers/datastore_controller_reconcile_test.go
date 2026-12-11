@@ -6,7 +6,6 @@ package controllers
 import (
 	"testing"
 
-	"github.com/prometheus/client_golang/prometheus"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
@@ -15,7 +14,6 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 
 	kamajiv1alpha1 "github.com/clastix/kamaji/api/v1alpha1"
-	"github.com/clastix/kamaji/internal/metrics"
 )
 
 func TestDataStoreReconcileValidConditionObservesCurrentGeneration(t *testing.T) {
@@ -53,8 +51,7 @@ func TestDataStoreReconcileValidConditionObservesCurrentGeneration(t *testing.T)
 		Build()
 
 	r := &DataStore{
-		Client:  cl,
-		Metrics: metrics.NewRecorder(prometheus.NewRegistry()),
+		Client: cl,
 	}
 
 	if _, err := r.Reconcile(t.Context(), ctrl.Request{NamespacedName: types.NamespacedName{Name: "primary"}}); err != nil {

@@ -172,9 +172,19 @@ func NewCmd(scheme *runtime.Scheme) *cobra.Command {
 			// window where that goroutine hasn't started yet. Both senders wait for the consumer instead
 			// of dropping, which covers that window without a buffer size to pick.
 			tcpChannel, certChannel := make(chan event.GenericEvent), make(chan event.GenericEvent)
-			metricsRecorder := metrics.DefaultRecorder()
 
-			if err = (&controllers.DataStore{Client: mgr.GetClient(), Metrics: metricsRecorder, TenantControlPlaneTrigger: tcpChannel}).SetupWithManager(mgr); err != nil {
+			certificateStore, retiredControllers := metrics.NewCertificateStore(), metrics.NewRetiredControllers()
+			if err = setupMetrics(mgr, setupMetricsParams{
+				CertificateStore:    certificateStore,
+				RetiredControllers:  retiredControllers,
+				CertificateDeadline: certificateExpirationDeadline,
+			}); err != nil {
+				setupLog.Error(err, "unable to set up metrics")
+
+				return err
+			}
+
+			if err = (&controllers.DataStore{Client: mgr.GetClient(), TenantControlPlaneTrigger: tcpChannel}).SetupWithManager(mgr); err != nil {
 				setupLog.Error(err, "unable to create controller", "controller", "DataStore")
 
 				return err
@@ -213,7 +223,6 @@ func NewCmd(scheme *runtime.Scheme) *cobra.Command {
 			reconciler := &controllers.TenantControlPlaneReconciler{
 				Client:    mgr.GetClient(),
 				APIReader: mgr.GetAPIReader(),
-				Metrics:   metricsRecorder,
 				Config: controllers.TenantControlPlaneReconcilerConfig{
 					DefaultDataStoreName:    datastore,
 					KineContainerImage:      kineImage,
@@ -261,7 +270,7 @@ func NewCmd(scheme *runtime.Scheme) *cobra.Command {
 				}
 			}
 
-			certController := &controllers.CertificateLifecycle{Channel: certChannel, Deadline: certificateExpirationDeadline, Metrics: metricsRecorder}
+			certController := &controllers.CertificateLifecycle{Channel: certChannel, Deadline: certificateExpirationDeadline, Store: certificateStore}
 			certController.EnqueueFn = certController.EnqueueForTenantControlPlane
 
 			if err = certController.SetupWithManager(mgr); err != nil {
@@ -341,6 +350,7 @@ func NewCmd(scheme *runtime.Scheme) *cobra.Command {
 				MigrateServiceName:      managerServiceName,
 				MigrateServiceNamespace: managerNamespace,
 				AdminClient:             mgr.GetClient(),
+				RetiredControllers:      retiredControllers,
 			}).SetupWithManager(mgr); err != nil {
 				setupLog.Error(err, "unable to set up soot manager")
 
