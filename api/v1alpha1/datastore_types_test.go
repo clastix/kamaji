@@ -9,7 +9,9 @@ import (
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	corev1 "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/api/equality"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
@@ -248,6 +250,30 @@ var _ = Describe("DataStore defragmentation validation", func() {
 		Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(ds), &got)).To(Succeed())
 		Expect(got.Spec.Defragmentation.Image).To(Equal("registry.example.com/etcd-defrag:v0.48.0"))
 		Expect(got.Spec.Defragmentation.ImagePullSecrets).To(Equal([]corev1.LocalObjectReference{{Name: "registry"}}))
+	})
+
+	It("keeps the etcd-defrag container resources", func() {
+		resources := corev1.ResourceRequirements{
+			Requests: corev1.ResourceList{corev1.ResourceCPU: resource.MustParse("100m"), corev1.ResourceMemory: resource.MustParse("64Mi")},
+			Limits:   corev1.ResourceList{corev1.ResourceMemory: resource.MustParse("128Mi")},
+		}
+		ds.Spec.Defragmentation = &DataStoreDefragmentation{Schedule: new("@daily"), Resources: resources.DeepCopy()}
+		Expect(k8sClient.Create(ctx, ds)).To(Succeed())
+
+		var got DataStore
+		Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(ds), &got)).To(Succeed())
+		Expect(equality.Semantic.DeepEqual(got.Spec.Defragmentation.Resources, &resources)).To(BeTrue(), "%+v", got.Spec.Defragmentation.Resources)
+	})
+
+	It("denies resource claims for the etcd-defrag container", func() {
+		ds.Spec.Defragmentation = &DataStoreDefragmentation{
+			Schedule:  new("@daily"),
+			Resources: &corev1.ResourceRequirements{Claims: []corev1.ResourceClaim{{Name: "gpu"}}},
+		}
+
+		err := k8sClient.Create(ctx, ds)
+		Expect(err).To(HaveOccurred())
+		Expect(err.Error()).To(ContainSubstring("resource claims are not supported by the defragmentation Job pod"))
 	})
 
 	It("accepts the settings without a schedule", func() {
