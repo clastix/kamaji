@@ -6,6 +6,7 @@ package controllers
 import (
 	"context"
 	"crypto/x509"
+	"errors"
 	"fmt"
 	"time"
 
@@ -13,14 +14,12 @@ import (
 	k8serrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	k8stypes "k8s.io/apimachinery/pkg/types"
-	"k8s.io/apimachinery/pkg/util/sets"
 	clientcmdapiv1 "k8s.io/client-go/tools/clientcmd/api/v1"
 	controllerruntime "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/builder"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/event"
 	"sigs.k8s.io/controller-runtime/pkg/log"
-	"sigs.k8s.io/controller-runtime/pkg/manager"
 	"sigs.k8s.io/controller-runtime/pkg/predicate"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
@@ -37,21 +36,16 @@ type CertificateLifecycle struct {
 	Deadline         time.Duration
 	ReconcileTimeout time.Duration
 	EnqueueFn        func(secret *corev1.Secret)
-	Metrics          *metrics.Recorder
+	// Store receives the observed state of each certificate Secret, served at scrape time.
+	Store *metrics.CertificateStore
 
 	client client.Client
 }
 
+var errUnsupportedStrategy = errors.New("unsupported strategy")
+
 func (s *CertificateLifecycle) Reconcile(ctx context.Context, request reconcile.Request) (reconcile.Result, error) {
 	logger := log.FromContext(ctx)
-	defer func(c context.Context) {
-		metricCtx, cancelMetricCtx := metrics.NewRefreshContextFrom(c)
-		defer cancelMetricCtx()
-
-		if err := s.refreshCertificatesMetrics(metricCtx); err != nil {
-			logger.WithName("metrics").Error(err, "cannot refresh certificate status gauges")
-		}
-	}(ctx)
 
 	var cancelFn context.CancelFunc
 	ctx, cancelFn = context.WithTimeout(ctx, s.ReconcileTimeout)
@@ -62,6 +56,8 @@ func (s *CertificateLifecycle) Reconcile(ctx context.Context, request reconcile.
 	var secret corev1.Secret
 	if err := s.client.Get(ctx, request.NamespacedName, &secret); err != nil {
 		if k8serrors.IsNotFound(err) {
+			s.Store.Delete(request.NamespacedName)
+
 			logger.Info("resource may have been deleted, skipping")
 
 			return reconcile.Result{}, nil
@@ -72,29 +68,25 @@ func (s *CertificateLifecycle) Reconcile(ctx context.Context, request reconcile.
 		return reconcile.Result{}, err
 	}
 
+	checkType, ok := secret.GetLabels()[constants.ControllerLabelResource]
+	// Parsed before the pause check, so paused Secrets are still reported.
+	crt, err := s.extractCertificate(checkType, secret)
+	s.observeCertificate(secret, checkType, crt, err)
+
 	if utils.IsPaused(&secret) {
 		logger.Info("paused reconciliation, no further actions")
 
 		return reconcile.Result{}, nil
 	}
 
-	checkType, ok := secret.GetLabels()[constants.ControllerLabelResource]
 	if !ok {
 		logger.Info("missing controller label, shouldn't happen")
 
 		return reconcile.Result{}, nil
 	}
 
-	var crt *x509.Certificate
-	var err error
-
-	switch checkType {
-	case utilities.CertificateX509Label:
-		crt, err = s.extractCertificateFromBareSecret(secret)
-	case utilities.CertificateKubeconfigLabel:
-		crt, err = s.extractCertificateFromKubeconfig(secret)
-	default:
-		return reconcile.Result{}, fmt.Errorf("unsupported strategy, %q", checkType)
+	if errors.Is(err, errUnsupportedStrategy) {
+		return reconcile.Result{}, err
 	}
 
 	if err != nil {
@@ -151,6 +143,43 @@ func (s *CertificateLifecycle) EnqueueForKubeconfigGenerator(secret *corev1.Secr
 	}
 }
 
+func (s *CertificateLifecycle) extractCertificate(strategy string, secret corev1.Secret) (*x509.Certificate, error) {
+	switch strategy {
+	case utilities.CertificateX509Label:
+		return s.extractCertificateFromBareSecret(secret)
+	case utilities.CertificateKubeconfigLabel:
+		return s.extractCertificateFromKubeconfig(secret)
+	default:
+		return nil, fmt.Errorf("%w, %q", errUnsupportedStrategy, strategy)
+	}
+}
+
+// observeCertificate records the Secret state in the store, or drops it when it is no longer a tracked certificate.
+func (s *CertificateLifecycle) observeCertificate(secret corev1.Secret, strategy string, crt *x509.Certificate, err error) {
+	secretName := k8stypes.NamespacedName{Namespace: secret.GetNamespace(), Name: secret.GetName()}
+
+	metricStrategy, supported := certificateStrategyFromLabel(strategy)
+	tenantControlPlaneName := secret.GetLabels()[constants.ControlPlaneLabelKey]
+
+	if !supported || tenantControlPlaneName == "" {
+		s.Store.Delete(secretName)
+
+		return
+	}
+
+	params := metrics.UpsertCertificateParams{
+		Secret:             secretName,
+		TenantControlPlane: tenantControlPlaneName,
+		Strategy:           metricStrategy,
+		Invalid:            err != nil,
+	}
+	if crt != nil {
+		params.NotAfter = crt.NotAfter
+	}
+
+	s.Store.Upsert(params)
+}
+
 func (s *CertificateLifecycle) extractCertificateFromBareSecret(secret corev1.Secret) (*x509.Certificate, error) {
 	var crt *x509.Certificate
 	var err error
@@ -197,120 +226,37 @@ func (s *CertificateLifecycle) extractCertificateFromKubeconfig(secret corev1.Se
 func (s *CertificateLifecycle) SetupWithManager(mgr controllerruntime.Manager) error {
 	s.client = mgr.GetClient()
 
-	if err := mgr.Add(manager.RunnableFunc(func(ctx context.Context) error {
-		metricCtx, cancelMetricCtx := metrics.NewRefreshContextFrom(ctx)
-		defer cancelMetricCtx()
-
-		if err := s.refreshCertificatesMetrics(metricCtx); err != nil {
-			controllerruntime.Log.WithName("metrics").Error(err, "cannot initialize certificate status gauges")
-		}
-
-		return nil
-	})); err != nil {
-		return err
-	}
-
-	supportedStrategies := sets.New[string](utilities.CertificateX509Label, utilities.CertificateKubeconfigLabel)
-
 	return controllerruntime.NewControllerManagedBy(mgr).
-		For(&corev1.Secret{}, builder.WithPredicates(predicate.NewPredicateFuncs(func(object client.Object) bool {
-			labels := object.GetLabels()
-
-			if labels == nil {
-				return false
-			}
-
-			value, ok := labels[constants.ControllerLabelResource]
-			if !ok {
-				return false
-			}
-
-			return supportedStrategies.Has(value)
-		}))).
+		For(&corev1.Secret{}, builder.WithPredicates(certificateSecretPredicate())).
 		Complete(s)
 }
 
-func (s *CertificateLifecycle) refreshCertificatesMetrics(ctx context.Context) error {
-	metricsRecorder := s.metricsRecorder()
-	metricsRecorder.ResetCertificatesStatusCounts()
+// certificateSecretPredicate accepts the updates removing the controller label, so the store forgets those Secrets.
+func certificateSecretPredicate() predicate.Funcs {
+	return predicate.Funcs{
+		CreateFunc: func(e event.CreateEvent) bool {
+			return isCertificateSecret(e.Object)
+		},
+		UpdateFunc: func(e event.UpdateEvent) bool {
+			return isCertificateSecret(e.ObjectOld) || isCertificateSecret(e.ObjectNew)
+		},
+		DeleteFunc: func(e event.DeleteEvent) bool {
+			return isCertificateSecret(e.Object)
+		},
+		GenericFunc: func(e event.GenericEvent) bool {
+			return isCertificateSecret(e.Object)
+		},
+	}
+}
 
-	countsByTenantControlPlane := map[k8stypes.NamespacedName]map[string]map[string]int{}
-
-	var tenantControlPlaneList kamajiv1alpha1.TenantControlPlaneList
-	if err := s.client.List(ctx, &tenantControlPlaneList); err != nil {
-		return err
+func isCertificateSecret(object client.Object) bool {
+	if object == nil {
+		return false
 	}
 
-	for i := range tenantControlPlaneList.Items {
-		tcp := tenantControlPlaneList.Items[i]
-		namespacedName := k8stypes.NamespacedName{Namespace: tcp.GetNamespace(), Name: tcp.GetName()}
-		countsByTenantControlPlane[namespacedName] = metrics.NewCertificateStatusCounts()
-	}
+	_, supported := certificateStrategyFromLabel(object.GetLabels()[constants.ControllerLabelResource])
 
-	// Filter in the cache to avoid deep-copying every Secret of the cluster.
-	var secretList corev1.SecretList
-	if err := s.client.List(ctx, &secretList, client.HasLabels{constants.ControlPlaneLabelKey, constants.ControllerLabelResource}); err != nil {
-		return err
-	}
-
-	deadline := time.Now().Add(s.Deadline)
-
-	for i := range secretList.Items {
-		secret := secretList.Items[i]
-		labels := secret.GetLabels()
-		if labels == nil {
-			continue
-		}
-
-		tenantControlPlaneName, ok := labels[constants.ControlPlaneLabelKey]
-		if !ok || tenantControlPlaneName == "" {
-			continue
-		}
-
-		strategy, ok := certificateStrategyFromLabel(labels[constants.ControllerLabelResource])
-		if !ok {
-			continue
-		}
-
-		namespacedName := k8stypes.NamespacedName{Namespace: secret.GetNamespace(), Name: tenantControlPlaneName}
-		if _, exists := countsByTenantControlPlane[namespacedName]; !exists {
-			countsByTenantControlPlane[namespacedName] = metrics.NewCertificateStatusCounts()
-		}
-
-		var (
-			crt *x509.Certificate
-			err error
-		)
-
-		switch strategy {
-		case metrics.CertificateStrategyX509:
-			crt, err = s.extractCertificateFromBareSecret(secret)
-		case metrics.CertificateStrategyKubeconfig:
-			crt, err = s.extractCertificateFromKubeconfig(secret)
-		default:
-			continue
-		}
-
-		if err != nil {
-			countsByTenantControlPlane[namespacedName][metrics.CertificateStatusInvalid][strategy]++
-
-			continue
-		}
-
-		if deadline.After(crt.NotAfter) {
-			countsByTenantControlPlane[namespacedName][metrics.CertificateStatusExpiring][strategy]++
-
-			continue
-		}
-
-		countsByTenantControlPlane[namespacedName][metrics.CertificateStatusValid][strategy]++
-	}
-
-	for namespacedName, counts := range countsByTenantControlPlane {
-		metricsRecorder.SetCertificatesStatusCounts(namespacedName.Namespace, namespacedName.Name, counts)
-	}
-
-	return nil
+	return supported
 }
 
 func certificateStrategyFromLabel(label string) (string, bool) {
@@ -322,12 +268,4 @@ func certificateStrategyFromLabel(label string) (string, bool) {
 	default:
 		return "", false
 	}
-}
-
-func (s *CertificateLifecycle) metricsRecorder() *metrics.Recorder {
-	if s.Metrics == nil {
-		s.Metrics = metrics.DefaultRecorder()
-	}
-
-	return s.Metrics
 }

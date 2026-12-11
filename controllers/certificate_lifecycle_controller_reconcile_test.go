@@ -7,7 +7,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/prometheus/client_golang/prometheus"
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
@@ -15,7 +14,6 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
 	kamajiv1alpha1 "github.com/clastix/kamaji/api/v1alpha1"
-	"github.com/clastix/kamaji/internal/metrics"
 )
 
 func TestCertificateLifecycleReconcileAppliesReconcileTimeout(t *testing.T) {
@@ -36,7 +34,6 @@ func TestCertificateLifecycleReconcileAppliesReconcileTimeout(t *testing.T) {
 	s := &CertificateLifecycle{
 		Deadline:         24 * time.Hour,
 		ReconcileTimeout: reconcileTimeout,
-		Metrics:          metrics.NewRecorder(prometheus.NewRegistry()),
 		client:           capturing,
 	}
 
