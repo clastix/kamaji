@@ -329,6 +329,9 @@ func (r *DataStoreDefragmentation) reconcileCronJob(ctx context.Context, ds *kam
 		container.Name = defragmentationContainerName
 		container.Image = defragmentationImage(defragmentation)
 		container.Args = defragmentationArgs(ds)
+		// The API server defaults the requests to the limits on Pods only, not on the CronJob template:
+		// replacing the resources removes the ones unset in the DataStore without triggering an update at every reconciliation.
+		container.Resources = ptr.Deref(defragmentation.Resources, corev1.ResourceRequirements{})
 		container.VolumeMounts = []corev1.VolumeMount{{
 			Name:      defragmentationCredentialsVolume,
 			MountPath: defragmentationCredentialsPath,

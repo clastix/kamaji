@@ -144,6 +144,14 @@ type DataStoreDefragmentation struct {
 	// More info: https://github.com/ahrtr/etcd-defrag#usage
 	// +optional
 	ExtraArgs []string `json:"extraArgs,omitempty"`
+	// Resources of the etcd-defrag container: etcd-defrag only drives the defragmentation,
+	// carried out by every etcd member on its own.
+	// When unset, the container declares no requests or limits.
+	// Resource claims aren't supported, since the defragmentation Job pod declares none.
+	// More info: https://kubernetes.io/docs/concepts/configuration/manage-resources-containers/
+	// +kubebuilder:validation:XValidation:rule="!has(self.claims)",message="resource claims are not supported by the defragmentation Job pod"
+	// +optional
+	Resources *corev1.ResourceRequirements `json:"resources,omitempty"`
 	// NodeSelector is a selector which must be true for the defragmentation Job pod to fit on a node.
 	// Selector which must match a node's labels for the pod to be scheduled on that node.
 	// More info: https://kubernetes.io/docs/concepts/assign-pod-node/
