@@ -19,6 +19,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/cache"
 	"sigs.k8s.io/controller-runtime/pkg/event"
 	"sigs.k8s.io/controller-runtime/pkg/healthz"
+	ctrlmetrics "sigs.k8s.io/controller-runtime/pkg/metrics"
 
 	cmdutils "github.com/clastix/kamaji/cmd/utils"
 	"github.com/clastix/kamaji/controllers"
@@ -85,7 +86,7 @@ func NewCmd(scheme *runtime.Scheme) *cobra.Command {
 			}
 
 			triggerChan := make(chan event.GenericEvent)
-			metricsRecorder := metrics.DefaultRecorder()
+			certificateStore := metrics.NewCertificateStore()
 
 			mgr, err := ctrl.NewManager(ctrl.GetConfigOrDie(), ctrlOpts)
 			if err != nil {
@@ -108,8 +109,25 @@ func NewCmd(scheme *runtime.Scheme) *cobra.Command {
 				}
 			}
 
-			certController := &controllers.CertificateLifecycle{Channel: triggerChan, Deadline: certificateExpirationDeadline, ReconcileTimeout: controllerReconcileTimeout, Metrics: metricsRecorder}
+			certController := &controllers.CertificateLifecycle{Channel: triggerChan, Deadline: certificateExpirationDeadline, ReconcileTimeout: controllerReconcileTimeout, Store: certificateStore}
 			certController.EnqueueFn = certController.EnqueueForKubeconfigGenerator
+
+			metrics.RegisterBuildInfo()
+
+			if err = ctrlmetrics.Registry.Register(metrics.NewCertificateCollector(metrics.CertificateCollectorParams{
+				CollectorParams: metrics.CollectorParams{
+					Reader:  mgr.GetClient(),
+					Elected: mgr.Elected(),
+					Logger:  ctrl.Log.WithName("metrics"),
+				},
+				Store:    certificateStore,
+				Deadline: certificateExpirationDeadline,
+			})); err != nil {
+				setupLog.Error(err, "unable to register certificate metrics")
+
+				return err
+			}
+
 			if err = certController.SetupWithManager(mgr); err != nil {
 				setupLog.Error(err, "unable to create controller", "controller", "CertificateLifecycle")
 
