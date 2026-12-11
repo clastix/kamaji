@@ -19,6 +19,7 @@ import (
 	k8stypes "k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/util/retry"
 	"k8s.io/client-go/util/workqueue"
+	kubeadmapi "k8s.io/kubernetes/cmd/kubeadm/app/apis/kubeadm"
 	"k8s.io/utils/clock"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/builder"
@@ -70,6 +71,9 @@ type TenantControlPlaneReconcilerConfig struct {
 	KineContainerImage      string
 	TmpBaseDirectory        string
 	CertExpirationThreshold time.Duration
+	// KeyAlgorithm is the algorithm of every key Kamaji mints for a tenant
+	// control plane.
+	KeyAlgorithm kubeadmapi.EncryptionAlgorithmType
 }
 
 //+kubebuilder:rbac:groups=kamaji.clastix.io,resources=tenantcontrolplanes,verbs=get;list;watch;create;update;patch;delete

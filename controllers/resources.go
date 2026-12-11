@@ -11,6 +11,7 @@ import (
 	"github.com/go-logr/logr"
 	"github.com/google/uuid"
 	k8stypes "k8s.io/apimachinery/pkg/types"
+	kubeadmapi "k8s.io/kubernetes/cmd/kubeadm/app/apis/kubeadm"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 
@@ -59,12 +60,12 @@ func GetResources(ctx context.Context, config GroupResourceBuilderConfiguration)
 	resources = append(resources, getDataStoreMigratingResources(config.client, config.KamajiNamespace, config.KamajiMigrateImage, config.KamajiServiceAccount, config.KamajiService, config.KamajiMigrateCABundle)...)
 	resources = append(resources, getUpgradeResources(config.client)...)
 	resources = append(resources, getKubernetesServiceResources(config.client)...)
-	resources = append(resources, getKubeadmConfigResources(config.client, getTmpDirectory(config.tcpReconcilerConfig.TmpBaseDirectory, config.tenantControlPlane), config.DataStore)...)
+	resources = append(resources, getKubeadmConfigResources(config.client, getTmpDirectory(config.tcpReconcilerConfig.TmpBaseDirectory, config.tenantControlPlane), config.DataStore, config.tcpReconcilerConfig.KeyAlgorithm)...)
 	resources = append(resources, getKubernetesCertificatesResources(config.client, config.tcpReconcilerConfig, config.tenantControlPlane)...)
 	resources = append(resources, getKubeconfigResources(config.client, config.tcpReconcilerConfig, config.tenantControlPlane)...)
-	resources = append(resources, getKubernetesStorageResources(config.client, config.Connection, config.DataStore, config.ExpirationThreshold)...)
-	resources = append(resources, getKubernetesAdditionalStorageResources(config.client, config.DataStoreOverriedsConnections, config.DataStoreOverrides, config.ExpirationThreshold)...)
-	resources = append(resources, getKonnectivityServerRequirementsResources(config.client, config.ExpirationThreshold)...)
+	resources = append(resources, getKubernetesStorageResources(config.client, config.Connection, config.DataStore, config.ExpirationThreshold, config.tcpReconcilerConfig.KeyAlgorithm)...)
+	resources = append(resources, getKubernetesAdditionalStorageResources(config.client, config.DataStoreOverriedsConnections, config.DataStoreOverrides, config.ExpirationThreshold, config.tcpReconcilerConfig.KeyAlgorithm)...)
+	resources = append(resources, getKonnectivityServerRequirementsResources(config.client, config.ExpirationThreshold, config.tcpReconcilerConfig.KeyAlgorithm)...)
 	resources = append(resources, getKubernetesDeploymentResources(config.client, config.tcpReconcilerConfig, config.DataStore, config.DataStoreOverrides)...)
 	resources = append(resources, getKonnectivityServerPatchResources(config.client)...)
 	resources = append(resources, getDataStoreMigratingCleanup(config.client, config.KamajiNamespace)...)
@@ -154,7 +155,7 @@ func getKonnectivityGatewayResources(c client.Client) []resources.Resource {
 	}
 }
 
-func getKubeadmConfigResources(c client.Client, tmpDirectory string, dataStore kamajiv1alpha1.DataStore) []resources.Resource {
+func getKubeadmConfigResources(c client.Client, tmpDirectory string, dataStore kamajiv1alpha1.DataStore, keyAlgorithm kubeadmapi.EncryptionAlgorithmType) []resources.Resource {
 	var endpoints []string
 
 	switch dataStore.Spec.Driver {
@@ -169,6 +170,7 @@ func getKubeadmConfigResources(c client.Client, tmpDirectory string, dataStore k
 			ETCDs:        endpoints,
 			Client:       c,
 			TmpDirectory: tmpDirectory,
+			KeyAlgorithm: keyAlgorithm,
 		},
 	}
 }
@@ -240,7 +242,7 @@ func getKubeconfigResources(c client.Client, tcpReconcilerConfig TenantControlPl
 	}
 }
 
-func getKubernetesStorageResources(c client.Client, dbConnection datastore.Connection, datastore kamajiv1alpha1.DataStore, threshold time.Duration) []resources.Resource {
+func getKubernetesStorageResources(c client.Client, dbConnection datastore.Connection, datastore kamajiv1alpha1.DataStore, threshold time.Duration, keyAlgorithm kubeadmapi.EncryptionAlgorithmType) []resources.Resource {
 	return []resources.Resource{
 		&ds.MultiTenancy{
 			DataStore: datastore,
@@ -259,11 +261,12 @@ func getKubernetesStorageResources(c client.Client, dbConnection datastore.Conne
 			Client:                  c,
 			DataStore:               datastore,
 			CertExpirationThreshold: threshold,
+			KeyAlgorithm:            keyAlgorithm,
 		},
 	}
 }
 
-func getKubernetesAdditionalStorageResources(c client.Client, dbConnections map[string]datastore.Connection, dataStoreOverrides []builder.DataStoreOverrides, threshold time.Duration) []resources.Resource {
+func getKubernetesAdditionalStorageResources(c client.Client, dbConnections map[string]datastore.Connection, dataStoreOverrides []builder.DataStoreOverrides, threshold time.Duration, keyAlgorithm kubeadmapi.EncryptionAlgorithmType) []resources.Resource {
 	res := make([]resources.Resource, 0, len(dataStoreOverrides))
 	for _, dso := range dataStoreOverrides {
 		res = append(res,
@@ -285,6 +288,7 @@ func getKubernetesAdditionalStorageResources(c client.Client, dbConnections map[
 				Client:                  c,
 				DataStore:               dso.DataStore,
 				CertExpirationThreshold: threshold,
+				KeyAlgorithm:            keyAlgorithm,
 			})
 	}
 
@@ -318,10 +322,10 @@ func GetExternalKonnectivityResources(c client.Client) []resources.Resource {
 	}
 }
 
-func getKonnectivityServerRequirementsResources(c client.Client, threshold time.Duration) []resources.Resource {
+func getKonnectivityServerRequirementsResources(c client.Client, threshold time.Duration, keyAlgorithm kubeadmapi.EncryptionAlgorithmType) []resources.Resource {
 	return []resources.Resource{
 		&konnectivity.EgressSelectorConfigurationResource{Client: c},
-		&konnectivity.CertificateResource{Client: c, CertExpirationThreshold: threshold},
+		&konnectivity.CertificateResource{Client: c, CertExpirationThreshold: threshold, KeyAlgorithm: keyAlgorithm},
 		&konnectivity.KubeconfigResource{Client: c},
 	}
 }

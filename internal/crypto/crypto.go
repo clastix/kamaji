@@ -17,7 +17,51 @@ import (
 	"time"
 
 	"k8s.io/apimachinery/pkg/util/sets"
+	kubeadmapi "k8s.io/kubernetes/cmd/kubeadm/app/apis/kubeadm"
+	"k8s.io/kubernetes/cmd/kubeadm/app/util/pkiutil"
 )
+
+// supportedKeyAlgorithms is every key algorithm Kamaji can mint with. Only RSA:
+// the same kubeadm setting picks the service account key, and Kamaji reads that
+// key back only as RSA, so an ECDSA setting would replace the key, and
+// invalidate every token it signed, on each reconcile.
+var supportedKeyAlgorithms = sets.New(
+	kubeadmapi.EncryptionAlgorithmRSA2048,
+	kubeadmapi.EncryptionAlgorithmRSA3072,
+	kubeadmapi.EncryptionAlgorithmRSA4096,
+)
+
+// ValidateKeyAlgorithm refuses a key algorithm Kamaji cannot mint with.
+func ValidateKeyAlgorithm(algorithm kubeadmapi.EncryptionAlgorithmType) error {
+	if !supportedKeyAlgorithms.Has(algorithm) {
+		return fmt.Errorf("unsupported key algorithm %q: want one of %v (ECDSA is unsupported because the service account key must be RSA)",
+			algorithm, sets.List(supportedKeyAlgorithms))
+	}
+
+	return nil
+}
+
+// newRSAKey generates a key with kubeadm's generator. An empty algorithm means
+// RSA-2048, as it does to kubeadm.
+func newRSAKey(algorithm kubeadmapi.EncryptionAlgorithmType) (*rsa.PrivateKey, error) {
+	if algorithm != "" {
+		if err := ValidateKeyAlgorithm(algorithm); err != nil {
+			return nil, err
+		}
+	}
+
+	key, err := pkiutil.GeneratePrivateKey(algorithm)
+	if err != nil {
+		return nil, fmt.Errorf("cannot generate an RSA key: %w", err)
+	}
+
+	rsaKey, ok := key.(*rsa.PrivateKey)
+	if !ok {
+		return nil, fmt.Errorf("key algorithm %q generated a %T, want an RSA key", algorithm, key)
+	}
+
+	return rsaKey, nil
+}
 
 // CheckPublicAndPrivateKeyValidity checks if the given bytes for the private and public keys are valid.
 func CheckPublicAndPrivateKeyValidity(publicKey, privateKey []byte) (bool, error) {
@@ -82,8 +126,8 @@ func CheckCertificateAndPrivateKeyPairValidity(certificate, privateKey []byte, t
 }
 
 // GenerateCertificatePrivateKeyPair starts from the Certificate Authority bytes a certificate using the provided
-// template, returning the bytes both for the certificate and its key.
-func GenerateCertificatePrivateKeyPair(template *x509.Certificate, caCertificate []byte, caPrivateKey []byte) (*bytes.Buffer, *bytes.Buffer, error) {
+// template, returning the bytes both for the certificate and its key, a new key of the given algorithm.
+func GenerateCertificatePrivateKeyPair(template *x509.Certificate, caCertificate []byte, caPrivateKey []byte, algorithm kubeadmapi.EncryptionAlgorithmType) (*bytes.Buffer, *bytes.Buffer, error) {
 	caCertBytes, err := ParseCertificateBytes(caCertificate)
 	if err != nil {
 		return nil, nil, err
@@ -94,7 +138,7 @@ func GenerateCertificatePrivateKeyPair(template *x509.Certificate, caCertificate
 		return nil, nil, fmt.Errorf("provided CA private key for certificate generation cannot be parsed: %w", err)
 	}
 
-	return generateCertificateKeyPairBytes(template, caCertBytes, caPrivKeyBytes)
+	return generateCertificateKeyPairBytes(template, caCertBytes, caPrivKeyBytes, algorithm)
 }
 
 // ParseCertificateBytes takes the certificate bytes returning a x509 certificate by parsing it.
@@ -218,10 +262,10 @@ func VerifyCertificate(cert, ca []byte, usages ...x509.ExtKeyUsage) (bool, error
 	return len(chains) > 0, err
 }
 
-func generateCertificateKeyPairBytes(template *x509.Certificate, caCert *x509.Certificate, caKey crypto.Signer) (*bytes.Buffer, *bytes.Buffer, error) {
-	certPrivKey, err := rsa.GenerateKey(cryptorand.Reader, 2048)
+func generateCertificateKeyPairBytes(template *x509.Certificate, caCert *x509.Certificate, caKey crypto.Signer, algorithm kubeadmapi.EncryptionAlgorithmType) (*bytes.Buffer, *bytes.Buffer, error) {
+	certPrivKey, err := newRSAKey(algorithm)
 	if err != nil {
-		return nil, nil, fmt.Errorf("cannot generate an RSA key: %w", err)
+		return nil, nil, err
 	}
 
 	certBytes, err := x509.CreateCertificate(cryptorand.Reader, template, caCert, &certPrivKey.PublicKey, caKey)
