@@ -11,7 +11,6 @@ import (
 	"github.com/prometheus/client_golang/prometheus"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/apimachinery/pkg/types"
 	kubeadmconstants "k8s.io/kubernetes/cmd/kubeadm/app/constants"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -93,26 +92,28 @@ func (r *FrontProxyCACertificate) mutate(ctx context.Context, tenantControlPlane
 		logger := log.FromContext(ctx, "resource", r.GetName())
 
 		isRotationRequested := utilities.IsRotationRequested(r.resource)
+		providedFrontProxyCA := tenantControlPlane.Spec.Security.PKI.FrontProxyCA
 
-		if checksum := tenantControlPlane.Status.Certificates.FrontProxyCA.Checksum; !isRotationRequested && (len(checksum) > 0 && checksum == utilities.GetObjectChecksum(r.resource) || len(r.resource.UID) > 0) {
-			isValid, err := crypto.CheckCertificateAndPrivateKeyPairValidity(
-				r.resource.Data[kubeadmconstants.FrontProxyCACertName],
-				r.resource.Data[kubeadmconstants.FrontProxyCAKeyName],
-				r.CertExpirationThreshold,
-			)
-			if err != nil {
-				logger.Info(fmt.Sprintf("%s certificate-private_key pair is not valid: %s", kubeadmconstants.FrontProxyCACertAndKeyBaseName, err.Error()))
-			}
-			if isValid {
-				return ctrl.SetControllerReference(tenantControlPlane, r.resource, r.Client.Scheme())
+		if providedFrontProxyCA == nil {
+			if checksum := tenantControlPlane.Status.Certificates.FrontProxyCA.Checksum; !isRotationRequested && (len(checksum) > 0 && checksum == utilities.GetObjectChecksum(r.resource) || len(r.resource.UID) > 0) {
+				isValid, err := crypto.CheckCertificateAndPrivateKeyPairValidity(
+					r.resource.Data[kubeadmconstants.FrontProxyCACertName],
+					r.resource.Data[kubeadmconstants.FrontProxyCAKeyName],
+					r.CertExpirationThreshold,
+				)
+				if err != nil {
+					logger.Info(fmt.Sprintf("%s certificate-private_key pair is not valid: %s", kubeadmconstants.FrontProxyCACertAndKeyBaseName, err.Error()))
+				}
+				if isValid {
+					return ctrl.SetControllerReference(tenantControlPlane, r.resource, r.Client.Scheme())
+				}
 			}
 		}
 
-		// Check if pregenerated FrontProxy CA certificate is specified
-		if tenantControlPlane.Spec.PreGeneratedCertificates != nil && tenantControlPlane.Spec.PreGeneratedCertificates.FrontProxyCA != nil {
-			logger.Info("Using pregenerated FrontProxy CA certificate")
-			if err := r.usePreGeneratedFrontProxyCACertificate(ctx, tenantControlPlane); err != nil {
-				logger.Error(err, "cannot use pregenerated FrontProxy CA certificate")
+		if providedFrontProxyCA != nil {
+			logger.Info("Using provided FrontProxy CA certificate")
+			if err := r.useProvidedFrontProxyCACertificate(ctx, tenantControlPlane, providedFrontProxyCA); err != nil {
+				logger.Error(err, "cannot use provided FrontProxy CA certificate")
 
 				return err
 			}
@@ -151,38 +152,10 @@ func (r *FrontProxyCACertificate) mutate(ctx context.Context, tenantControlPlane
 	}
 }
 
-func (r *FrontProxyCACertificate) usePreGeneratedFrontProxyCACertificate(ctx context.Context, tenantControlPlane *kamajiv1alpha1.TenantControlPlane) error {
-	certRef := tenantControlPlane.Spec.PreGeneratedCertificates.FrontProxyCA
-
-	// Secrets must be in the same namespace as the TenantControlPlane
-	secretKey := types.NamespacedName{
-		Name:      certRef.SecretName,
-		Namespace: tenantControlPlane.GetNamespace(),
-	}
-
-	secret := &corev1.Secret{}
-	if err := r.Client.Get(ctx, secretKey, secret); err != nil {
-		return fmt.Errorf("failed to get secret %s: %w", secretKey, err)
-	}
-
-	certKey := certRef.CertificateKey
-	if certKey == "" {
-		certKey = corev1.TLSCertKey
-	}
-
-	privKeyKey := certRef.PrivateKeyKey
-	if privKeyKey == "" {
-		privKeyKey = corev1.TLSPrivateKeyKey
-	}
-
-	certData, exists := secret.Data[certKey]
-	if !exists {
-		return fmt.Errorf("certificate key %s not found in secret %s", certKey, secretKey)
-	}
-
-	privKeyData, exists := secret.Data[privKeyKey]
-	if !exists {
-		return fmt.Errorf("private key %s not found in secret %s", privKeyKey, secretKey)
+func (r *FrontProxyCACertificate) useProvidedFrontProxyCACertificate(ctx context.Context, tenantControlPlane *kamajiv1alpha1.TenantControlPlane, certRef *kamajiv1alpha1.PKICertificate) error {
+	certData, privKeyData, err := loadPKICertificateAndKey(ctx, r.Client, tenantControlPlane.GetNamespace(), certRef)
+	if err != nil {
+		return err
 	}
 
 	r.resource.Data = map[string][]byte{

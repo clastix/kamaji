@@ -12,7 +12,6 @@ import (
 	"github.com/prometheus/client_golang/prometheus"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/apimachinery/pkg/types"
 	kubeadmconstants "k8s.io/kubernetes/cmd/kubeadm/app/constants"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -100,25 +99,30 @@ func (r *CACertificate) mutate(ctx context.Context, tenantControlPlane *kamajiv1
 		logger := log.FromContext(ctx, "resource", r.GetName())
 
 		isRotationRequested := utilities.IsRotationRequested(r.resource)
+		providedCA := tenantControlPlane.Spec.Security.PKI.CA
 
-		if checksum := tenantControlPlane.Status.Certificates.CA.Checksum; !isRotationRequested && (len(checksum) > 0 && checksum == utilities.GetObjectChecksum(r.resource) || len(r.resource.UID) > 0) {
-			isValid, err := crypto.CheckCertificateAndPrivateKeyPairValidity(
-				r.resource.Data[kubeadmconstants.CACertName],
-				r.resource.Data[kubeadmconstants.CAKeyName],
-				r.CertExpirationThreshold,
-			)
-			if err != nil {
-				logger.Info(fmt.Sprintf("%s certificate-private_key pair is not valid: %s", kubeadmconstants.CACertAndKeyBaseName, err.Error()))
-			}
-			// Appending the Cluster API required keys if they're missing:
-			// with this we're sure to avoid introducing breaking changes.
-			if isValid && (!bytes.Equal(r.resource.Data[corev1.TLSCertKey], r.resource.Data[kubeadmconstants.CACertName]) || !bytes.Equal(r.resource.Data[kubeadmconstants.CAKeyName], r.resource.Data[corev1.TLSPrivateKeyKey])) {
-				r.resource.Data[corev1.TLSCertKey] = r.resource.Data[kubeadmconstants.CACertName]
-				r.resource.Data[corev1.TLSPrivateKeyKey] = r.resource.Data[kubeadmconstants.CAKeyName]
-			}
+		// Provided certificates are always re-read from the source Secret so cert-manager
+		// renewals (and other in-place updates) sync without waiting for near-expiry.
+		if providedCA == nil {
+			if checksum := tenantControlPlane.Status.Certificates.CA.Checksum; !isRotationRequested && (len(checksum) > 0 && checksum == utilities.GetObjectChecksum(r.resource) || len(r.resource.UID) > 0) {
+				isValid, err := crypto.CheckCertificateAndPrivateKeyPairValidity(
+					r.resource.Data[kubeadmconstants.CACertName],
+					r.resource.Data[kubeadmconstants.CAKeyName],
+					r.CertExpirationThreshold,
+				)
+				if err != nil {
+					logger.Info(fmt.Sprintf("%s certificate-private_key pair is not valid: %s", kubeadmconstants.CACertAndKeyBaseName, err.Error()))
+				}
+				// Appending the Cluster API required keys if they're missing:
+				// with this we're sure to avoid introducing breaking changes.
+				if isValid && (!bytes.Equal(r.resource.Data[corev1.TLSCertKey], r.resource.Data[kubeadmconstants.CACertName]) || !bytes.Equal(r.resource.Data[kubeadmconstants.CAKeyName], r.resource.Data[corev1.TLSPrivateKeyKey])) {
+					r.resource.Data[corev1.TLSCertKey] = r.resource.Data[kubeadmconstants.CACertName]
+					r.resource.Data[corev1.TLSPrivateKeyKey] = r.resource.Data[kubeadmconstants.CAKeyName]
+				}
 
-			if isValid {
-				return ctrl.SetControllerReference(tenantControlPlane, r.resource, r.Client.Scheme())
+				if isValid {
+					return ctrl.SetControllerReference(tenantControlPlane, r.resource, r.Client.Scheme())
+				}
 			}
 		}
 
@@ -130,11 +134,10 @@ func (r *CACertificate) mutate(ctx context.Context, tenantControlPlane *kamajiv1
 			r.isRotatingCA = true
 		}
 
-		// Check if pregenerated CA certificate is specified
-		if tenantControlPlane.Spec.PreGeneratedCertificates != nil && tenantControlPlane.Spec.PreGeneratedCertificates.CA != nil {
-			logger.Info("Using pregenerated CA certificate")
-			if err := r.usePreGeneratedCACertificate(ctx, tenantControlPlane); err != nil {
-				logger.Error(err, "cannot use pregenerated CA certificate")
+		if providedCA != nil {
+			logger.Info("Using provided CA certificate")
+			if err := r.useProvidedCACertificate(ctx, tenantControlPlane, providedCA); err != nil {
+				logger.Error(err, "cannot use provided CA certificate")
 
 				return err
 			}
@@ -174,38 +177,10 @@ func (r *CACertificate) mutate(ctx context.Context, tenantControlPlane *kamajiv1
 	}
 }
 
-func (r *CACertificate) usePreGeneratedCACertificate(ctx context.Context, tenantControlPlane *kamajiv1alpha1.TenantControlPlane) error {
-	certRef := tenantControlPlane.Spec.PreGeneratedCertificates.CA
-
-	// Secrets must be in the same namespace as the TenantControlPlane
-	secretKey := types.NamespacedName{
-		Name:      certRef.SecretName,
-		Namespace: tenantControlPlane.GetNamespace(),
-	}
-
-	secret := &corev1.Secret{}
-	if err := r.Client.Get(ctx, secretKey, secret); err != nil {
-		return fmt.Errorf("failed to get secret %s: %w", secretKey, err)
-	}
-
-	certKey := certRef.CertificateKey
-	if certKey == "" {
-		certKey = corev1.TLSCertKey
-	}
-
-	privKeyKey := certRef.PrivateKeyKey
-	if privKeyKey == "" {
-		privKeyKey = corev1.TLSPrivateKeyKey
-	}
-
-	certData, exists := secret.Data[certKey]
-	if !exists {
-		return fmt.Errorf("certificate key %s not found in secret %s", certKey, secretKey)
-	}
-
-	privKeyData, exists := secret.Data[privKeyKey]
-	if !exists {
-		return fmt.Errorf("private key %s not found in secret %s", privKeyKey, secretKey)
+func (r *CACertificate) useProvidedCACertificate(ctx context.Context, tenantControlPlane *kamajiv1alpha1.TenantControlPlane, certRef *kamajiv1alpha1.PKICertificate) error {
+	certData, privKeyData, err := loadPKICertificateAndKey(ctx, r.Client, tenantControlPlane.GetNamespace(), certRef)
+	if err != nil {
+		return err
 	}
 
 	r.resource.Data = map[string][]byte{

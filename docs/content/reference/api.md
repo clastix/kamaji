@@ -36278,13 +36278,12 @@ DataStoreUsername by concatenating the namespace and name of the TenantControlPl
         </td>
         <td>false</td>
       </tr><tr>
-        <td><b><a href="#tenantcontrolplanespecpregeneratedcertificates">preGeneratedCertificates</a></b></td>
+        <td><b><a href="#tenantcontrolplanespecsecurity">security</a></b></td>
         <td>object</td>
         <td>
-          PreGeneratedCertificates allows specifying existing certificates instead of generating new ones.
-To renew an expiring pregenerated certificate, update the referenced Secret's data and trigger
-rotation via the certs.kamaji.clastix.io/rotate annotation on the target Secret (see the
-certificates lifecycle guide).<br/>
+          Security contains the security settings of the Tenant Control Plane.<br/>
+          <br/>
+            <i>Default</i>: map[]<br/>
         </td>
         <td>false</td>
       </tr><tr>
@@ -53731,13 +53730,10 @@ When specified, this field takes precedence over ServiceCIDR.<br/>
 </table>
 
 
-<span id="tenantcontrolplanespecpregeneratedcertificates">`TenantControlPlane.spec.preGeneratedCertificates`</span>
+<span id="tenantcontrolplanespecsecurity">`TenantControlPlane.spec.security`</span>
 
 
-PreGeneratedCertificates allows specifying existing certificates instead of generating new ones.
-To renew an expiring pregenerated certificate, update the referenced Secret's data and trigger
-rotation via the certs.kamaji.clastix.io/rotate annotation on the target Secret (see the
-certificates lifecycle guide).
+Security contains the security settings of the Tenant Control Plane.
 
 <table>
     <thead>
@@ -53749,66 +53745,22 @@ certificates lifecycle guide).
         </tr>
     </thead>
     <tbody><tr>
-        <td><b><a href="#tenantcontrolplanespecpregeneratedcertificatesapiserver">apiServer</a></b></td>
+        <td><b><a href="#tenantcontrolplanespecsecuritypki">pki</a></b></td>
         <td>object</td>
         <td>
-          API Server certificate and key from existing Secret.
-If specified, this certificate will be used instead of generating a new one.
-The certificate must be signed by the CA specified above or the generated CA.<br/>
-        </td>
-        <td>false</td>
-      </tr><tr>
-        <td><b><a href="#tenantcontrolplanespecpregeneratedcertificatesca">ca</a></b></td>
-        <td>object</td>
-        <td>
-          CA certificate and key from existing Secret.
-If specified, this CA will be used instead of generating a new one.<br/>
-        </td>
-        <td>false</td>
-      </tr><tr>
-        <td><b><a href="#tenantcontrolplanespecpregeneratedcertificatesfrontproxyca">frontProxyCA</a></b></td>
-        <td>object</td>
-        <td>
-          Front proxy CA certificate and key from existing Secret.
-If specified, this CA will be used instead of generating a new one.<br/>
-        </td>
-        <td>false</td>
-      </tr><tr>
-        <td><b><a href="#tenantcontrolplanespecpregeneratedcertificatesfrontproxyclient">frontProxyClient</a></b></td>
-        <td>object</td>
-        <td>
-          Front proxy client certificate and key from existing Secret.
-If specified, this certificate will be used instead of generating a new one.
-The certificate must be signed by the front proxy CA specified above or the generated front proxy CA.<br/>
-        </td>
-        <td>false</td>
-      </tr><tr>
-        <td><b><a href="#tenantcontrolplanespecpregeneratedcertificateskubeletclient">kubeletClient</a></b></td>
-        <td>object</td>
-        <td>
-          Kubelet client certificate and key from existing Secret.
-If specified, this certificate will be used instead of generating a new one.
-The certificate must be signed by the CA specified above or the generated CA.<br/>
-        </td>
-        <td>false</td>
-      </tr><tr>
-        <td><b><a href="#tenantcontrolplanespecpregeneratedcertificatesserviceaccount">serviceAccount</a></b></td>
-        <td>object</td>
-        <td>
-          Service account key pair from existing Secret.
-If specified, this key pair will be used instead of generating a new one.<br/>
+          PKI configures the Tenant Control Plane certificates and keys.<br/>
+          <br/>
+            <i>Default</i>: map[]<br/>
         </td>
         <td>false</td>
       </tr></tbody>
 </table>
 
 
-<span id="tenantcontrolplanespecpregeneratedcertificatesapiserver">`TenantControlPlane.spec.preGeneratedCertificates.apiServer`</span>
+<span id="tenantcontrolplanespecsecuritypki">`TenantControlPlane.spec.security.pki`</span>
 
 
-API Server certificate and key from existing Secret.
-If specified, this certificate will be used instead of generating a new one.
-The certificate must be signed by the CA specified above or the generated CA.
+PKI configures the Tenant Control Plane certificates and keys.
 
 <table>
     <thead>
@@ -53820,39 +53772,63 @@ The certificate must be signed by the CA specified above or the generated CA.
         </tr>
     </thead>
     <tbody><tr>
-        <td><b>secretName</b></td>
-        <td>string</td>
+        <td><b><a href="#tenantcontrolplanespecsecuritypkiapiserver">apiServer</a></b></td>
+        <td>object</td>
         <td>
-          SecretName references a Secret containing certificate data<br/>
-        </td>
-        <td>true</td>
-      </tr><tr>
-        <td><b>certificateKey</b></td>
-        <td>string</td>
-        <td>
-          CertificateKey is the key in the Secret containing the certificate.<br/>
-          <br/>
-            <i>Default</i>: tls.crt<br/>
+          APIServer references the kube-apiserver serving certificate and private key (tls.crt and tls.key).
+The certificate must be signed by the CA referenced in ca.<br/>
         </td>
         <td>false</td>
       </tr><tr>
-        <td><b>privateKeyKey</b></td>
-        <td>string</td>
+        <td><b><a href="#tenantcontrolplanespecsecuritypkica">ca</a></b></td>
+        <td>object</td>
         <td>
-          PrivateKeyKey is the key in the Secret containing the private key.<br/>
-          <br/>
-            <i>Default</i>: tls.key<br/>
+          CA references the Kubernetes CA certificate and private key (tls.crt and tls.key).
+Immutable after creation: adding, removing or changing the reference is not supported.<br/>
+        </td>
+        <td>false</td>
+      </tr><tr>
+        <td><b><a href="#tenantcontrolplanespecsecuritypkifrontproxyca">frontProxyCA</a></b></td>
+        <td>object</td>
+        <td>
+          FrontProxyCA references the front-proxy CA certificate and private key (tls.crt and tls.key).
+Immutable after creation: adding, removing or changing the reference is not supported.<br/>
+        </td>
+        <td>false</td>
+      </tr><tr>
+        <td><b><a href="#tenantcontrolplanespecsecuritypkifrontproxyclient">frontProxyClient</a></b></td>
+        <td>object</td>
+        <td>
+          FrontProxyClient references the front-proxy client certificate and private key (tls.crt and tls.key).
+The certificate must be signed by the CA referenced in frontProxyCA.<br/>
+        </td>
+        <td>false</td>
+      </tr><tr>
+        <td><b><a href="#tenantcontrolplanespecsecuritypkikubeletclient">kubeletClient</a></b></td>
+        <td>object</td>
+        <td>
+          KubeletClient references the API Server to kubelet client certificate and private key (tls.crt and tls.key).
+The certificate must be signed by the CA referenced in ca.<br/>
+        </td>
+        <td>false</td>
+      </tr><tr>
+        <td><b><a href="#tenantcontrolplanespecsecuritypkiserviceaccount">serviceAccount</a></b></td>
+        <td>object</td>
+        <td>
+          ServiceAccount references the service-account signing private key (tls.key).
+The public key is derived from the private key. Immutable after creation: adding, removing
+or changing the reference is not supported.<br/>
         </td>
         <td>false</td>
       </tr></tbody>
 </table>
 
 
-<span id="tenantcontrolplanespecpregeneratedcertificatesca">`TenantControlPlane.spec.preGeneratedCertificates.ca`</span>
+<span id="tenantcontrolplanespecsecuritypkiapiserver">`TenantControlPlane.spec.security.pki.apiServer`</span>
 
 
-CA certificate and key from existing Secret.
-If specified, this CA will be used instead of generating a new one.
+APIServer references the kube-apiserver serving certificate and private key (tls.crt and tls.key).
+The certificate must be signed by the CA referenced in ca.
 
 <table>
     <thead>
@@ -53864,39 +53840,66 @@ If specified, this CA will be used instead of generating a new one.
         </tr>
     </thead>
     <tbody><tr>
-        <td><b>secretName</b></td>
-        <td>string</td>
+        <td><b><a href="#tenantcontrolplanespecsecuritypkiapiserversecretref">secretRef</a></b></td>
+        <td>object</td>
         <td>
-          SecretName references a Secret containing certificate data<br/>
+          SecretRef points to a Secret in the TenantControlPlane namespace.
+For CA, API Server, kubelet client and front-proxy entries the Secret must contain
+tls.crt and tls.key (as produced by cert-manager kubernetes Secrets).
+ca and frontProxyCA must include tls.key: Kamaji signs kubeconfigs, konnectivity and leaf
+certificates with those private keys.
+For serviceAccount the Secret may be of any type and must contain tls.key; the public key
+is derived from the private key. kubernetes.io/tls is not required and is unsuitable when
+only a key is provided, because that type requires tls.crt.<br/>
         </td>
         <td>true</td>
-      </tr><tr>
-        <td><b>certificateKey</b></td>
+      </tr></tbody>
+</table>
+
+
+<span id="tenantcontrolplanespecsecuritypkiapiserversecretref">`TenantControlPlane.spec.security.pki.apiServer.secretRef`</span>
+
+
+SecretRef points to a Secret in the TenantControlPlane namespace.
+For CA, API Server, kubelet client and front-proxy entries the Secret must contain
+tls.crt and tls.key (as produced by cert-manager kubernetes Secrets).
+ca and frontProxyCA must include tls.key: Kamaji signs kubeconfigs, konnectivity and leaf
+certificates with those private keys.
+For serviceAccount the Secret may be of any type and must contain tls.key; the public key
+is derived from the private key. kubernetes.io/tls is not required and is unsuitable when
+only a key is provided, because that type requires tls.crt.
+
+<table>
+    <thead>
+        <tr>
+            <th>Name</th>
+            <th>Type</th>
+            <th>Description</th>
+            <th>Required</th>
+        </tr>
+    </thead>
+    <tbody><tr>
+        <td><b>name</b></td>
         <td>string</td>
         <td>
-          CertificateKey is the key in the Secret containing the certificate.<br/>
+          Name of the referent.
+This field is effectively required, but due to backwards compatibility is
+allowed to be empty. Instances of this type with an empty value here are
+almost certainly wrong.
+More info: https://kubernetes.io/docs/concepts/overview/working-with-objects/names/#names<br/>
           <br/>
-            <i>Default</i>: tls.crt<br/>
-        </td>
-        <td>false</td>
-      </tr><tr>
-        <td><b>privateKeyKey</b></td>
-        <td>string</td>
-        <td>
-          PrivateKeyKey is the key in the Secret containing the private key.<br/>
-          <br/>
-            <i>Default</i>: tls.key<br/>
+            <i>Default</i>: <br/>
         </td>
         <td>false</td>
       </tr></tbody>
 </table>
 
 
-<span id="tenantcontrolplanespecpregeneratedcertificatesfrontproxyca">`TenantControlPlane.spec.preGeneratedCertificates.frontProxyCA`</span>
+<span id="tenantcontrolplanespecsecuritypkica">`TenantControlPlane.spec.security.pki.ca`</span>
 
 
-Front proxy CA certificate and key from existing Secret.
-If specified, this CA will be used instead of generating a new one.
+CA references the Kubernetes CA certificate and private key (tls.crt and tls.key).
+Immutable after creation: adding, removing or changing the reference is not supported.
 
 <table>
     <thead>
@@ -53908,40 +53911,66 @@ If specified, this CA will be used instead of generating a new one.
         </tr>
     </thead>
     <tbody><tr>
-        <td><b>secretName</b></td>
-        <td>string</td>
+        <td><b><a href="#tenantcontrolplanespecsecuritypkicasecretref">secretRef</a></b></td>
+        <td>object</td>
         <td>
-          SecretName references a Secret containing certificate data<br/>
+          SecretRef points to a Secret in the TenantControlPlane namespace.
+For CA, API Server, kubelet client and front-proxy entries the Secret must contain
+tls.crt and tls.key (as produced by cert-manager kubernetes Secrets).
+ca and frontProxyCA must include tls.key: Kamaji signs kubeconfigs, konnectivity and leaf
+certificates with those private keys.
+For serviceAccount the Secret may be of any type and must contain tls.key; the public key
+is derived from the private key. kubernetes.io/tls is not required and is unsuitable when
+only a key is provided, because that type requires tls.crt.<br/>
         </td>
         <td>true</td>
-      </tr><tr>
-        <td><b>certificateKey</b></td>
+      </tr></tbody>
+</table>
+
+
+<span id="tenantcontrolplanespecsecuritypkicasecretref">`TenantControlPlane.spec.security.pki.ca.secretRef`</span>
+
+
+SecretRef points to a Secret in the TenantControlPlane namespace.
+For CA, API Server, kubelet client and front-proxy entries the Secret must contain
+tls.crt and tls.key (as produced by cert-manager kubernetes Secrets).
+ca and frontProxyCA must include tls.key: Kamaji signs kubeconfigs, konnectivity and leaf
+certificates with those private keys.
+For serviceAccount the Secret may be of any type and must contain tls.key; the public key
+is derived from the private key. kubernetes.io/tls is not required and is unsuitable when
+only a key is provided, because that type requires tls.crt.
+
+<table>
+    <thead>
+        <tr>
+            <th>Name</th>
+            <th>Type</th>
+            <th>Description</th>
+            <th>Required</th>
+        </tr>
+    </thead>
+    <tbody><tr>
+        <td><b>name</b></td>
         <td>string</td>
         <td>
-          CertificateKey is the key in the Secret containing the certificate.<br/>
+          Name of the referent.
+This field is effectively required, but due to backwards compatibility is
+allowed to be empty. Instances of this type with an empty value here are
+almost certainly wrong.
+More info: https://kubernetes.io/docs/concepts/overview/working-with-objects/names/#names<br/>
           <br/>
-            <i>Default</i>: tls.crt<br/>
-        </td>
-        <td>false</td>
-      </tr><tr>
-        <td><b>privateKeyKey</b></td>
-        <td>string</td>
-        <td>
-          PrivateKeyKey is the key in the Secret containing the private key.<br/>
-          <br/>
-            <i>Default</i>: tls.key<br/>
+            <i>Default</i>: <br/>
         </td>
         <td>false</td>
       </tr></tbody>
 </table>
 
 
-<span id="tenantcontrolplanespecpregeneratedcertificatesfrontproxyclient">`TenantControlPlane.spec.preGeneratedCertificates.frontProxyClient`</span>
+<span id="tenantcontrolplanespecsecuritypkifrontproxyca">`TenantControlPlane.spec.security.pki.frontProxyCA`</span>
 
 
-Front proxy client certificate and key from existing Secret.
-If specified, this certificate will be used instead of generating a new one.
-The certificate must be signed by the front proxy CA specified above or the generated front proxy CA.
+FrontProxyCA references the front-proxy CA certificate and private key (tls.crt and tls.key).
+Immutable after creation: adding, removing or changing the reference is not supported.
 
 <table>
     <thead>
@@ -53953,40 +53982,66 @@ The certificate must be signed by the front proxy CA specified above or the gene
         </tr>
     </thead>
     <tbody><tr>
-        <td><b>secretName</b></td>
-        <td>string</td>
+        <td><b><a href="#tenantcontrolplanespecsecuritypkifrontproxycasecretref">secretRef</a></b></td>
+        <td>object</td>
         <td>
-          SecretName references a Secret containing certificate data<br/>
+          SecretRef points to a Secret in the TenantControlPlane namespace.
+For CA, API Server, kubelet client and front-proxy entries the Secret must contain
+tls.crt and tls.key (as produced by cert-manager kubernetes Secrets).
+ca and frontProxyCA must include tls.key: Kamaji signs kubeconfigs, konnectivity and leaf
+certificates with those private keys.
+For serviceAccount the Secret may be of any type and must contain tls.key; the public key
+is derived from the private key. kubernetes.io/tls is not required and is unsuitable when
+only a key is provided, because that type requires tls.crt.<br/>
         </td>
         <td>true</td>
-      </tr><tr>
-        <td><b>certificateKey</b></td>
+      </tr></tbody>
+</table>
+
+
+<span id="tenantcontrolplanespecsecuritypkifrontproxycasecretref">`TenantControlPlane.spec.security.pki.frontProxyCA.secretRef`</span>
+
+
+SecretRef points to a Secret in the TenantControlPlane namespace.
+For CA, API Server, kubelet client and front-proxy entries the Secret must contain
+tls.crt and tls.key (as produced by cert-manager kubernetes Secrets).
+ca and frontProxyCA must include tls.key: Kamaji signs kubeconfigs, konnectivity and leaf
+certificates with those private keys.
+For serviceAccount the Secret may be of any type and must contain tls.key; the public key
+is derived from the private key. kubernetes.io/tls is not required and is unsuitable when
+only a key is provided, because that type requires tls.crt.
+
+<table>
+    <thead>
+        <tr>
+            <th>Name</th>
+            <th>Type</th>
+            <th>Description</th>
+            <th>Required</th>
+        </tr>
+    </thead>
+    <tbody><tr>
+        <td><b>name</b></td>
         <td>string</td>
         <td>
-          CertificateKey is the key in the Secret containing the certificate.<br/>
+          Name of the referent.
+This field is effectively required, but due to backwards compatibility is
+allowed to be empty. Instances of this type with an empty value here are
+almost certainly wrong.
+More info: https://kubernetes.io/docs/concepts/overview/working-with-objects/names/#names<br/>
           <br/>
-            <i>Default</i>: tls.crt<br/>
-        </td>
-        <td>false</td>
-      </tr><tr>
-        <td><b>privateKeyKey</b></td>
-        <td>string</td>
-        <td>
-          PrivateKeyKey is the key in the Secret containing the private key.<br/>
-          <br/>
-            <i>Default</i>: tls.key<br/>
+            <i>Default</i>: <br/>
         </td>
         <td>false</td>
       </tr></tbody>
 </table>
 
 
-<span id="tenantcontrolplanespecpregeneratedcertificateskubeletclient">`TenantControlPlane.spec.preGeneratedCertificates.kubeletClient`</span>
+<span id="tenantcontrolplanespecsecuritypkifrontproxyclient">`TenantControlPlane.spec.security.pki.frontProxyClient`</span>
 
 
-Kubelet client certificate and key from existing Secret.
-If specified, this certificate will be used instead of generating a new one.
-The certificate must be signed by the CA specified above or the generated CA.
+FrontProxyClient references the front-proxy client certificate and private key (tls.crt and tls.key).
+The certificate must be signed by the CA referenced in frontProxyCA.
 
 <table>
     <thead>
@@ -53998,39 +54053,66 @@ The certificate must be signed by the CA specified above or the generated CA.
         </tr>
     </thead>
     <tbody><tr>
-        <td><b>secretName</b></td>
-        <td>string</td>
+        <td><b><a href="#tenantcontrolplanespecsecuritypkifrontproxyclientsecretref">secretRef</a></b></td>
+        <td>object</td>
         <td>
-          SecretName references a Secret containing certificate data<br/>
+          SecretRef points to a Secret in the TenantControlPlane namespace.
+For CA, API Server, kubelet client and front-proxy entries the Secret must contain
+tls.crt and tls.key (as produced by cert-manager kubernetes Secrets).
+ca and frontProxyCA must include tls.key: Kamaji signs kubeconfigs, konnectivity and leaf
+certificates with those private keys.
+For serviceAccount the Secret may be of any type and must contain tls.key; the public key
+is derived from the private key. kubernetes.io/tls is not required and is unsuitable when
+only a key is provided, because that type requires tls.crt.<br/>
         </td>
         <td>true</td>
-      </tr><tr>
-        <td><b>certificateKey</b></td>
+      </tr></tbody>
+</table>
+
+
+<span id="tenantcontrolplanespecsecuritypkifrontproxyclientsecretref">`TenantControlPlane.spec.security.pki.frontProxyClient.secretRef`</span>
+
+
+SecretRef points to a Secret in the TenantControlPlane namespace.
+For CA, API Server, kubelet client and front-proxy entries the Secret must contain
+tls.crt and tls.key (as produced by cert-manager kubernetes Secrets).
+ca and frontProxyCA must include tls.key: Kamaji signs kubeconfigs, konnectivity and leaf
+certificates with those private keys.
+For serviceAccount the Secret may be of any type and must contain tls.key; the public key
+is derived from the private key. kubernetes.io/tls is not required and is unsuitable when
+only a key is provided, because that type requires tls.crt.
+
+<table>
+    <thead>
+        <tr>
+            <th>Name</th>
+            <th>Type</th>
+            <th>Description</th>
+            <th>Required</th>
+        </tr>
+    </thead>
+    <tbody><tr>
+        <td><b>name</b></td>
         <td>string</td>
         <td>
-          CertificateKey is the key in the Secret containing the certificate.<br/>
+          Name of the referent.
+This field is effectively required, but due to backwards compatibility is
+allowed to be empty. Instances of this type with an empty value here are
+almost certainly wrong.
+More info: https://kubernetes.io/docs/concepts/overview/working-with-objects/names/#names<br/>
           <br/>
-            <i>Default</i>: tls.crt<br/>
-        </td>
-        <td>false</td>
-      </tr><tr>
-        <td><b>privateKeyKey</b></td>
-        <td>string</td>
-        <td>
-          PrivateKeyKey is the key in the Secret containing the private key.<br/>
-          <br/>
-            <i>Default</i>: tls.key<br/>
+            <i>Default</i>: <br/>
         </td>
         <td>false</td>
       </tr></tbody>
 </table>
 
 
-<span id="tenantcontrolplanespecpregeneratedcertificatesserviceaccount">`TenantControlPlane.spec.preGeneratedCertificates.serviceAccount`</span>
+<span id="tenantcontrolplanespecsecuritypkikubeletclient">`TenantControlPlane.spec.security.pki.kubeletClient`</span>
 
 
-Service account key pair from existing Secret.
-If specified, this key pair will be used instead of generating a new one.
+KubeletClient references the API Server to kubelet client certificate and private key (tls.crt and tls.key).
+The certificate must be signed by the CA referenced in ca.
 
 <table>
     <thead>
@@ -54042,28 +54124,127 @@ If specified, this key pair will be used instead of generating a new one.
         </tr>
     </thead>
     <tbody><tr>
-        <td><b>secretName</b></td>
-        <td>string</td>
+        <td><b><a href="#tenantcontrolplanespecsecuritypkikubeletclientsecretref">secretRef</a></b></td>
+        <td>object</td>
         <td>
-          SecretName references a Secret containing key data<br/>
+          SecretRef points to a Secret in the TenantControlPlane namespace.
+For CA, API Server, kubelet client and front-proxy entries the Secret must contain
+tls.crt and tls.key (as produced by cert-manager kubernetes Secrets).
+ca and frontProxyCA must include tls.key: Kamaji signs kubeconfigs, konnectivity and leaf
+certificates with those private keys.
+For serviceAccount the Secret may be of any type and must contain tls.key; the public key
+is derived from the private key. kubernetes.io/tls is not required and is unsuitable when
+only a key is provided, because that type requires tls.crt.<br/>
         </td>
         <td>true</td>
-      </tr><tr>
-        <td><b>privateKeyKey</b></td>
+      </tr></tbody>
+</table>
+
+
+<span id="tenantcontrolplanespecsecuritypkikubeletclientsecretref">`TenantControlPlane.spec.security.pki.kubeletClient.secretRef`</span>
+
+
+SecretRef points to a Secret in the TenantControlPlane namespace.
+For CA, API Server, kubelet client and front-proxy entries the Secret must contain
+tls.crt and tls.key (as produced by cert-manager kubernetes Secrets).
+ca and frontProxyCA must include tls.key: Kamaji signs kubeconfigs, konnectivity and leaf
+certificates with those private keys.
+For serviceAccount the Secret may be of any type and must contain tls.key; the public key
+is derived from the private key. kubernetes.io/tls is not required and is unsuitable when
+only a key is provided, because that type requires tls.crt.
+
+<table>
+    <thead>
+        <tr>
+            <th>Name</th>
+            <th>Type</th>
+            <th>Description</th>
+            <th>Required</th>
+        </tr>
+    </thead>
+    <tbody><tr>
+        <td><b>name</b></td>
         <td>string</td>
         <td>
-          PrivateKeyKey is the key in the Secret containing the private key.<br/>
+          Name of the referent.
+This field is effectively required, but due to backwards compatibility is
+allowed to be empty. Instances of this type with an empty value here are
+almost certainly wrong.
+More info: https://kubernetes.io/docs/concepts/overview/working-with-objects/names/#names<br/>
           <br/>
-            <i>Default</i>: sa.key<br/>
+            <i>Default</i>: <br/>
         </td>
         <td>false</td>
-      </tr><tr>
-        <td><b>publicKeyKey</b></td>
+      </tr></tbody>
+</table>
+
+
+<span id="tenantcontrolplanespecsecuritypkiserviceaccount">`TenantControlPlane.spec.security.pki.serviceAccount`</span>
+
+
+ServiceAccount references the service-account signing private key (tls.key).
+The public key is derived from the private key. Immutable after creation: adding, removing
+or changing the reference is not supported.
+
+<table>
+    <thead>
+        <tr>
+            <th>Name</th>
+            <th>Type</th>
+            <th>Description</th>
+            <th>Required</th>
+        </tr>
+    </thead>
+    <tbody><tr>
+        <td><b><a href="#tenantcontrolplanespecsecuritypkiserviceaccountsecretref">secretRef</a></b></td>
+        <td>object</td>
+        <td>
+          SecretRef points to a Secret in the TenantControlPlane namespace.
+For CA, API Server, kubelet client and front-proxy entries the Secret must contain
+tls.crt and tls.key (as produced by cert-manager kubernetes Secrets).
+ca and frontProxyCA must include tls.key: Kamaji signs kubeconfigs, konnectivity and leaf
+certificates with those private keys.
+For serviceAccount the Secret may be of any type and must contain tls.key; the public key
+is derived from the private key. kubernetes.io/tls is not required and is unsuitable when
+only a key is provided, because that type requires tls.crt.<br/>
+        </td>
+        <td>true</td>
+      </tr></tbody>
+</table>
+
+
+<span id="tenantcontrolplanespecsecuritypkiserviceaccountsecretref">`TenantControlPlane.spec.security.pki.serviceAccount.secretRef`</span>
+
+
+SecretRef points to a Secret in the TenantControlPlane namespace.
+For CA, API Server, kubelet client and front-proxy entries the Secret must contain
+tls.crt and tls.key (as produced by cert-manager kubernetes Secrets).
+ca and frontProxyCA must include tls.key: Kamaji signs kubeconfigs, konnectivity and leaf
+certificates with those private keys.
+For serviceAccount the Secret may be of any type and must contain tls.key; the public key
+is derived from the private key. kubernetes.io/tls is not required and is unsuitable when
+only a key is provided, because that type requires tls.crt.
+
+<table>
+    <thead>
+        <tr>
+            <th>Name</th>
+            <th>Type</th>
+            <th>Description</th>
+            <th>Required</th>
+        </tr>
+    </thead>
+    <tbody><tr>
+        <td><b>name</b></td>
         <td>string</td>
         <td>
-          PublicKeyKey is the key in the Secret containing the public key.<br/>
+          Name of the referent.
+This field is effectively required, but due to backwards compatibility is
+allowed to be empty. Instances of this type with an empty value here are
+almost certainly wrong.
+More info: https://kubernetes.io/docs/concepts/overview/working-with-objects/names/#names<br/>
           <br/>
-            <i>Default</i>: sa.pub<br/>
+            <i>Default</i>: <br/>
         </td>
         <td>false</td>
       </tr></tbody>

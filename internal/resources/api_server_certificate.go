@@ -131,44 +131,46 @@ func (r *APIServerCertificate) mutate(ctx context.Context, tenantControlPlane *k
 		}
 
 		isRotationRequested := utilities.IsRotationRequested(r.resource)
+		providedAPIServer := tenantControlPlane.Spec.Security.PKI.APIServer
 
-		if checksum := tenantControlPlane.Status.Certificates.APIServer.Checksum; !isRotationRequested && (len(checksum) > 0 && checksum == utilities.GetObjectChecksum(r.resource) || len(r.resource.UID) > 0) {
-			isCAValid, err := crypto.VerifyCertificate(r.resource.Data[kubeadmconstants.APIServerCertName], secretCA.Data[kubeadmconstants.CACertName], x509.ExtKeyUsageServerAuth)
-			if err != nil {
-				logger.Info(fmt.Sprintf("certificate-authority verify failed: %s", err.Error()))
-			}
+		if providedAPIServer == nil {
+			if checksum := tenantControlPlane.Status.Certificates.APIServer.Checksum; !isRotationRequested && (len(checksum) > 0 && checksum == utilities.GetObjectChecksum(r.resource) || len(r.resource.UID) > 0) {
+				isCAValid, err := crypto.VerifyCertificate(r.resource.Data[kubeadmconstants.APIServerCertName], secretCA.Data[kubeadmconstants.CACertName], x509.ExtKeyUsageServerAuth)
+				if err != nil {
+					logger.Info(fmt.Sprintf("certificate-authority verify failed: %s", err.Error()))
+				}
 
-			isCertValid, err := crypto.CheckCertificateAndPrivateKeyPairValidity(
-				r.resource.Data[kubeadmconstants.APIServerCertName],
-				r.resource.Data[kubeadmconstants.APIServerKeyName],
-				r.CertExpirationThreshold,
-			)
-			if err != nil {
-				logger.Info(fmt.Sprintf("%s certificate-private_key pair is not valid: %s", kubeadmconstants.APIServerCertAndKeyBaseName, err.Error()))
-			}
+				isCertValid, err := crypto.CheckCertificateAndPrivateKeyPairValidity(
+					r.resource.Data[kubeadmconstants.APIServerCertName],
+					r.resource.Data[kubeadmconstants.APIServerKeyName],
+					r.CertExpirationThreshold,
+				)
+				if err != nil {
+					logger.Info(fmt.Sprintf("%s certificate-private_key pair is not valid: %s", kubeadmconstants.APIServerCertAndKeyBaseName, err.Error()))
+				}
 
-			commonNames := config.InitConfiguration.APIServer.CertSANs
+				commonNames := config.InitConfiguration.APIServer.CertSANs
 
-			addr, _, aErr := tenantControlPlane.AssignedControlPlaneAddress()
-			if aErr == nil {
-				commonNames = append(commonNames, addr)
-			}
+				addr, _, aErr := tenantControlPlane.AssignedControlPlaneAddress()
+				if aErr == nil {
+					commonNames = append(commonNames, addr)
+				}
 
-			dnsNamesMatches, dnsErr := crypto.CheckCertificateNamesAndIPs(r.resource.Data[kubeadmconstants.APIServerCertName], commonNames)
-			if dnsErr != nil {
-				logger.Info(fmt.Sprintf("%s SAN check returned an error: %s", kubeadmconstants.APIServerCertAndKeyBaseName, dnsErr.Error()))
-			}
+				dnsNamesMatches, dnsErr := crypto.CheckCertificateNamesAndIPs(r.resource.Data[kubeadmconstants.APIServerCertName], commonNames)
+				if dnsErr != nil {
+					logger.Info(fmt.Sprintf("%s SAN check returned an error: %s", kubeadmconstants.APIServerCertAndKeyBaseName, dnsErr.Error()))
+				}
 
-			if isCAValid && isCertValid && dnsNamesMatches {
-				return nil
+				if isCAValid && isCertValid && dnsNamesMatches {
+					return nil
+				}
 			}
 		}
 
-		// Check if pregenerated API Server certificate is specified
-		if tenantControlPlane.Spec.PreGeneratedCertificates != nil && tenantControlPlane.Spec.PreGeneratedCertificates.APIServer != nil {
-			logger.Info("Using pregenerated API Server certificate")
-			if err := r.usePreGeneratedAPIServerCertificate(ctx, tenantControlPlane); err != nil {
-				logger.Error(err, "cannot use pregenerated API Server certificate")
+		if providedAPIServer != nil {
+			logger.Info("Using provided API Server certificate")
+			if err := r.useProvidedAPIServerCertificate(ctx, tenantControlPlane, providedAPIServer); err != nil {
+				logger.Error(err, "cannot use provided API Server certificate")
 
 				return err
 			}
@@ -199,38 +201,10 @@ func (r *APIServerCertificate) mutate(ctx context.Context, tenantControlPlane *k
 	}
 }
 
-func (r *APIServerCertificate) usePreGeneratedAPIServerCertificate(ctx context.Context, tenantControlPlane *kamajiv1alpha1.TenantControlPlane) error {
-	certRef := tenantControlPlane.Spec.PreGeneratedCertificates.APIServer
-
-	// Secrets must be in the same namespace as the TenantControlPlane
-	secretKey := k8stypes.NamespacedName{
-		Name:      certRef.SecretName,
-		Namespace: tenantControlPlane.GetNamespace(),
-	}
-
-	secret := &corev1.Secret{}
-	if err := r.Client.Get(ctx, secretKey, secret); err != nil {
-		return fmt.Errorf("failed to get secret %s: %w", secretKey, err)
-	}
-
-	certKey := certRef.CertificateKey
-	if certKey == "" {
-		certKey = corev1.TLSCertKey
-	}
-
-	privKeyKey := certRef.PrivateKeyKey
-	if privKeyKey == "" {
-		privKeyKey = corev1.TLSPrivateKeyKey
-	}
-
-	certData, exists := secret.Data[certKey]
-	if !exists {
-		return fmt.Errorf("certificate key %s not found in secret %s", certKey, secretKey)
-	}
-
-	privKeyData, exists := secret.Data[privKeyKey]
-	if !exists {
-		return fmt.Errorf("private key %s not found in secret %s", privKeyKey, secretKey)
+func (r *APIServerCertificate) useProvidedAPIServerCertificate(ctx context.Context, tenantControlPlane *kamajiv1alpha1.TenantControlPlane, certRef *kamajiv1alpha1.PKICertificate) error {
+	certData, privKeyData, err := loadPKICertificateAndKey(ctx, r.Client, tenantControlPlane.GetNamespace(), certRef)
+	if err != nil {
+		return err
 	}
 
 	r.resource.Data = map[string][]byte{

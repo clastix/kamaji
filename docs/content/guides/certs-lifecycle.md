@@ -139,23 +139,23 @@ as well as of the nodes: in such a case, you will need to distribute the new Cer
 
 Given the sensibility of such operation, the `Secret` controller will not check the _CA_, which is offering validity of 10 years as `kubeadm` default values.
 
-## Pregenerated certificates renewal
+## Provided certificates renewal (`spec.security.pki`)
 
-When `spec.preGeneratedCertificates` is used to reference external certificates from a Secret (managed by an external PKI), Kamaji copies that Secret's data into the target certificate Secret rather than generating a new pair. To renew an expiring pregenerated certificate:
+When `spec.security.pki` references external certificates from a Secret (managed by an external PKI such as cert-manager), Kamaji copies that Secret's data into the managed target certificate Secret rather than generating a new pair.
 
-1. **Update the source Secret** with the renewed certificate and private key data. This is performed by your external PKI management system, outside of Kamaji's control.
+Kamaji watches the referenced Secrets. When the source Secret is updated in place (for example by cert-manager renewal), Kamaji re-reads it, updates the target Secret, and rolls the Tenant Control Plane.
 
-2. **Trigger rotation on the target Secret** using the `certs.kamaji.clastix.io/rotate` annotation, the same mechanism used for standard (generated) certificates:
+You can also force a re-read with the `certs.kamaji.clastix.io/rotate` annotation on the **managed** target Secret:
 
 ```
 $: kubectl annotate secret <tcp-name>-ca certs.kamaji.clastix.io/rotate=""
 secret/<tcp-name>-ca annotated
 ```
 
-For other pregenerated certificates, use the corresponding target Secret names: `<tcp-name>-api-server-certificate`, `<tcp-name>-api-server-kubelet-client-certificate`, `<tcp-name>-front-proxy-ca-certificate`, `<tcp-name>-front-proxy-client-certificate`, or `<tcp-name>-sa-certificate`.
+For other provided certificates, use the corresponding target Secret names: `<tcp-name>-api-server-certificate`, `<tcp-name>-api-server-kubelet-client-certificate`, `<tcp-name>-front-proxy-ca-certificate`, `<tcp-name>-front-proxy-client-certificate`, or `<tcp-name>-sa-certificate`.
 
-3. **Kamaji re-reads the source Secret** and updates the target Secret with the renewed cert/key, triggering a TenantControlPlane rollout with the updated certificates — just as with standard rotation.
+Automatic near-expiry rotation via the `CertificateLifecycle` controller also applies to provided certificates: if `--certificate-expiration-deadline` is configured (default: 1 day before expiry), the controller will trigger rotation when the cert in the target Secret approaches expiration.
 
-Automatic rotation via the `CertificateLifecycle` controller also applies to pregenerated certificates: if `--certificate-expiration-deadline` is configured (default: 1 day before expiry), the controller will automatically trigger rotation when the cert in the target Secret approaches expiration, regardless of whether the data originated from generation or a pregenerated source.
+Note: If the provided certificate is a Certificate Authority, the same node-level redistribution caveats documented in the "Certificate Authority rotation" section above apply.
 
-Note: If the pregenerated certificate is a Certificate Authority, the same node-level redistribution caveats documented in the "Certificate Authority rotation" section above apply. 
+See also the [provided certificates guide](pregenerated-certificates.md). 

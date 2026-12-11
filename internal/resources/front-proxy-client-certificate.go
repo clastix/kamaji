@@ -118,32 +118,34 @@ func (r *FrontProxyClientCertificate) mutate(ctx context.Context, tenantControlP
 		}
 
 		isRotationRequested := utilities.IsRotationRequested(r.resource)
+		providedFrontProxyClient := tenantControlPlane.Spec.Security.PKI.FrontProxyClient
 
-		if checksum := tenantControlPlane.Status.Certificates.FrontProxyClient.Checksum; !isRotationRequested && (len(checksum) > 0 && checksum == utilities.GetObjectChecksum(r.resource) || len(r.resource.UID) > 0) {
-			isCAValid, err := crypto.VerifyCertificate(r.resource.Data[kubeadmconstants.FrontProxyClientCertName], secretCA.Data[kubeadmconstants.FrontProxyCACertName], x509.ExtKeyUsageClientAuth)
-			if err != nil {
-				logger.Info(fmt.Sprintf("certificate-authority verify failed: %s", err.Error()))
-			}
+		if providedFrontProxyClient == nil {
+			if checksum := tenantControlPlane.Status.Certificates.FrontProxyClient.Checksum; !isRotationRequested && (len(checksum) > 0 && checksum == utilities.GetObjectChecksum(r.resource) || len(r.resource.UID) > 0) {
+				isCAValid, err := crypto.VerifyCertificate(r.resource.Data[kubeadmconstants.FrontProxyClientCertName], secretCA.Data[kubeadmconstants.FrontProxyCACertName], x509.ExtKeyUsageClientAuth)
+				if err != nil {
+					logger.Info(fmt.Sprintf("certificate-authority verify failed: %s", err.Error()))
+				}
 
-			isValid, err := crypto.CheckCertificateAndPrivateKeyPairValidity(
-				r.resource.Data[kubeadmconstants.FrontProxyClientCertName],
-				r.resource.Data[kubeadmconstants.FrontProxyClientKeyName],
-				r.CertExpirationThreshold,
-			)
-			if err != nil {
-				logger.Info(fmt.Sprintf("%s certificate-private_key pair is not valid: %s", kubeadmconstants.FrontProxyClientCertAndKeyBaseName, err.Error()))
-			}
+				isValid, err := crypto.CheckCertificateAndPrivateKeyPairValidity(
+					r.resource.Data[kubeadmconstants.FrontProxyClientCertName],
+					r.resource.Data[kubeadmconstants.FrontProxyClientKeyName],
+					r.CertExpirationThreshold,
+				)
+				if err != nil {
+					logger.Info(fmt.Sprintf("%s certificate-private_key pair is not valid: %s", kubeadmconstants.FrontProxyClientCertAndKeyBaseName, err.Error()))
+				}
 
-			if isValid && isCAValid {
-				return nil
+				if isValid && isCAValid {
+					return nil
+				}
 			}
 		}
 
-		// Check if pregenerated FrontProxy Client certificate is specified
-		if tenantControlPlane.Spec.PreGeneratedCertificates != nil && tenantControlPlane.Spec.PreGeneratedCertificates.FrontProxyClient != nil {
-			logger.Info("Using pregenerated FrontProxy Client certificate")
-			if err := r.usePreGeneratedFrontProxyClientCertificate(ctx, tenantControlPlane); err != nil {
-				logger.Error(err, "cannot use pregenerated FrontProxy Client certificate")
+		if providedFrontProxyClient != nil {
+			logger.Info("Using provided FrontProxy Client certificate")
+			if err := r.useProvidedFrontProxyClientCertificate(ctx, tenantControlPlane, providedFrontProxyClient); err != nil {
+				logger.Error(err, "cannot use provided FrontProxy Client certificate")
 
 				return err
 			}
@@ -181,38 +183,10 @@ func (r *FrontProxyClientCertificate) mutate(ctx context.Context, tenantControlP
 	}
 }
 
-func (r *FrontProxyClientCertificate) usePreGeneratedFrontProxyClientCertificate(ctx context.Context, tenantControlPlane *kamajiv1alpha1.TenantControlPlane) error {
-	certRef := tenantControlPlane.Spec.PreGeneratedCertificates.FrontProxyClient
-
-	// Secrets must be in the same namespace as the TenantControlPlane
-	secretKey := k8stypes.NamespacedName{
-		Name:      certRef.SecretName,
-		Namespace: tenantControlPlane.GetNamespace(),
-	}
-
-	secret := &corev1.Secret{}
-	if err := r.Client.Get(ctx, secretKey, secret); err != nil {
-		return fmt.Errorf("failed to get secret %s: %w", secretKey, err)
-	}
-
-	certKey := certRef.CertificateKey
-	if certKey == "" {
-		certKey = corev1.TLSCertKey
-	}
-
-	privKeyKey := certRef.PrivateKeyKey
-	if privKeyKey == "" {
-		privKeyKey = corev1.TLSPrivateKeyKey
-	}
-
-	certData, exists := secret.Data[certKey]
-	if !exists {
-		return fmt.Errorf("certificate key %s not found in secret %s", certKey, secretKey)
-	}
-
-	privKeyData, exists := secret.Data[privKeyKey]
-	if !exists {
-		return fmt.Errorf("private key %s not found in secret %s", privKeyKey, secretKey)
+func (r *FrontProxyClientCertificate) useProvidedFrontProxyClientCertificate(ctx context.Context, tenantControlPlane *kamajiv1alpha1.TenantControlPlane, certRef *kamajiv1alpha1.PKICertificate) error {
+	certData, privKeyData, err := loadPKICertificateAndKey(ctx, r.Client, tenantControlPlane.GetNamespace(), certRef)
+	if err != nil {
+		return err
 	}
 
 	r.resource.Data = map[string][]byte{

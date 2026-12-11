@@ -224,3 +224,26 @@ func TestNewCertificateTemplate(t *testing.T) {
 		t.Errorf("expected no static SubjectKeyId, got %v", a.SubjectKeyId)
 	}
 }
+
+func TestPublicKeyPEMFromPrivateKeyPEM(t *testing.T) {
+	t.Parallel()
+
+	privateKey, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		t.Fatalf("generate key: %v", err)
+	}
+
+	privPEM := pem.EncodeToMemory(&pem.Block{Type: "RSA PRIVATE KEY", Bytes: x509.MarshalPKCS1PrivateKey(privateKey)})
+	pubPEM, err := PublicKeyPEMFromPrivateKeyPEM(privPEM)
+	if err != nil {
+		t.Fatalf("derive public key: %v", err)
+	}
+
+	parsed, err := ParsePublicKeyBytes(pubPEM)
+	if err != nil {
+		t.Fatalf("parse derived public key: %v", err)
+	}
+	if parsed.N.Cmp(privateKey.N) != 0 {
+		t.Fatalf("derived public key does not match private key")
+	}
+}

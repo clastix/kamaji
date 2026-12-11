@@ -164,15 +164,15 @@ func (r *KubeconfigResource) mutate(ctx context.Context, tenantControlPlane *kam
 			return err
 		}
 
-		// For pregenerated certificates, exclude the kubeadm config checksum from the
-		// kubeconfig checksum: the certificates are immutable, but config.Checksum()
-		// changes as the control plane Service picks up its ClusterIP/LoadBalancer
-		// ingress IPs (which feed the certificate SANs). Including it regenerates the
+		// When the user provides PKI material, exclude the kubeadm config checksum from
+		// the kubeconfig checksum: provided certificates are not regenerated from
+		// config.Checksum(), but that value still changes as the control plane Service
+		// picks up its ClusterIP/LoadBalancer ingress IPs. Including it regenerates the
 		// kubeconfig (and its client keypair) on every reconcile, which in turn changes
 		// the component checksum, the Deployment pod-template hash, and thus spawns a
 		// new ReplicaSet on every reconcile: an infinite loop.
 		var configChecksum string
-		if tenantControlPlane.Spec.PreGeneratedCertificates == nil {
+		if !tenantControlPlane.Spec.Security.PKI.HasProvidedCertificates() {
 			configChecksum = config.Checksum()
 		}
 

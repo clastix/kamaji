@@ -10,7 +10,6 @@ import (
 	"github.com/prometheus/client_golang/prometheus"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/apimachinery/pkg/types"
 	kubeadmconstants "k8s.io/kubernetes/cmd/kubeadm/app/constants"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -93,22 +92,24 @@ func (r *SACertificate) mutate(ctx context.Context, tenantControlPlane *kamajiv1
 		logger := log.FromContext(ctx, "resource", r.GetName())
 
 		isRotationRequested := utilities.IsRotationRequested(r.resource)
+		providedServiceAccount := tenantControlPlane.Spec.Security.PKI.ServiceAccount
 
-		if checksum := tenantControlPlane.Status.Certificates.SA.Checksum; !isRotationRequested && (len(checksum) > 0 && checksum == utilities.GetObjectChecksum(r.resource) || len(r.resource.UID) > 0) {
-			isValid, err := crypto.CheckPublicAndPrivateKeyValidity(r.resource.Data[kubeadmconstants.ServiceAccountPublicKeyName], r.resource.Data[kubeadmconstants.ServiceAccountPrivateKeyName])
-			if err != nil {
-				logger.Info(fmt.Sprintf("%s public_key-private_key pair is not valid: %s", kubeadmconstants.ServiceAccountKeyBaseName, err.Error()))
-			}
-			if isValid {
-				return ctrl.SetControllerReference(tenantControlPlane, r.resource, r.Client.Scheme())
+		if providedServiceAccount == nil {
+			if checksum := tenantControlPlane.Status.Certificates.SA.Checksum; !isRotationRequested && (len(checksum) > 0 && checksum == utilities.GetObjectChecksum(r.resource) || len(r.resource.UID) > 0) {
+				isValid, err := crypto.CheckPublicAndPrivateKeyValidity(r.resource.Data[kubeadmconstants.ServiceAccountPublicKeyName], r.resource.Data[kubeadmconstants.ServiceAccountPrivateKeyName])
+				if err != nil {
+					logger.Info(fmt.Sprintf("%s public_key-private_key pair is not valid: %s", kubeadmconstants.ServiceAccountKeyBaseName, err.Error()))
+				}
+				if isValid {
+					return ctrl.SetControllerReference(tenantControlPlane, r.resource, r.Client.Scheme())
+				}
 			}
 		}
 
-		// Check if pregenerated Service Account key is specified
-		if tenantControlPlane.Spec.PreGeneratedCertificates != nil && tenantControlPlane.Spec.PreGeneratedCertificates.ServiceAccount != nil {
-			logger.Info("Using pregenerated Service Account key")
-			if err := r.usePreGeneratedSACertificate(ctx, tenantControlPlane); err != nil {
-				logger.Error(err, "cannot use pregenerated Service Account key")
+		if providedServiceAccount != nil {
+			logger.Info("Using provided Service Account key")
+			if err := r.useProvidedSACertificate(ctx, tenantControlPlane, providedServiceAccount); err != nil {
+				logger.Error(err, "cannot use provided Service Account key")
 
 				return err
 			}
@@ -147,38 +148,10 @@ func (r *SACertificate) mutate(ctx context.Context, tenantControlPlane *kamajiv1
 	}
 }
 
-func (r *SACertificate) usePreGeneratedSACertificate(ctx context.Context, tenantControlPlane *kamajiv1alpha1.TenantControlPlane) error {
-	keyRef := tenantControlPlane.Spec.PreGeneratedCertificates.ServiceAccount
-
-	// Secrets must be in the same namespace as the TenantControlPlane
-	secretKey := types.NamespacedName{
-		Name:      keyRef.SecretName,
-		Namespace: tenantControlPlane.GetNamespace(),
-	}
-
-	secret := &corev1.Secret{}
-	if err := r.Client.Get(ctx, secretKey, secret); err != nil {
-		return fmt.Errorf("failed to get secret %s: %w", secretKey, err)
-	}
-
-	pubKeyKey := keyRef.PublicKeyKey
-	if pubKeyKey == "" {
-		pubKeyKey = kubeadmconstants.ServiceAccountPublicKeyName
-	}
-
-	privKeyKey := keyRef.PrivateKeyKey
-	if privKeyKey == "" {
-		privKeyKey = kubeadmconstants.ServiceAccountPrivateKeyName
-	}
-
-	pubKeyData, exists := secret.Data[pubKeyKey]
-	if !exists {
-		return fmt.Errorf("public key %s not found in secret %s", pubKeyKey, secretKey)
-	}
-
-	privKeyData, exists := secret.Data[privKeyKey]
-	if !exists {
-		return fmt.Errorf("private key %s not found in secret %s", privKeyKey, secretKey)
+func (r *SACertificate) useProvidedSACertificate(ctx context.Context, tenantControlPlane *kamajiv1alpha1.TenantControlPlane, certRef *kamajiv1alpha1.PKICertificate) error {
+	pubKeyData, privKeyData, err := loadPKIServiceAccountKey(ctx, r.Client, tenantControlPlane.GetNamespace(), certRef)
+	if err != nil {
+		return err
 	}
 
 	r.resource.Data = map[string][]byte{

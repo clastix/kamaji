@@ -59,23 +59,25 @@ func newTestCA(t *testing.T) ([]byte, []byte) {
 		pem.EncodeToMemory(&pem.Block{Type: "EC PRIVATE KEY", Bytes: keyDER})
 }
 
-// TestKubeconfigChecksumWithPregeneratedCertificates verifies that the kubeconfig checksum
-// ignores the kubeadm configuration when certificates are pregenerated, so that a change to
-// the control plane Service addresses does not regenerate the kubeconfig.
-func TestKubeconfigChecksumWithPregeneratedCertificates(t *testing.T) {
+// TestKubeconfigChecksumWithProvidedPKI verifies that the kubeconfig checksum
+// ignores the kubeadm configuration when certificates are provided via security.pki,
+// so that a change to the control plane Service addresses does not regenerate the kubeconfig.
+func TestKubeconfigChecksumWithProvidedPKI(t *testing.T) {
 	testCases := []struct {
 		name         string
-		pregenerated *v1alpha1.PreGeneratedCertificatesSpec
+		pki          v1alpha1.PKISpec
 		expectStable bool
 	}{
 		{
-			name:         "pregenerated certificates keep the kubeconfig checksum when the kubeadm config changes",
-			pregenerated: &v1alpha1.PreGeneratedCertificatesSpec{},
+			name: "provided PKI keeps the kubeconfig checksum when the kubeadm config changes",
+			pki: v1alpha1.PKISpec{
+				CA: &v1alpha1.PKICertificate{SecretRef: corev1.LocalObjectReference{Name: "ca"}},
+			},
 			expectStable: true,
 		},
 		{
 			name:         "generated certificates change the kubeconfig checksum when the kubeadm config changes",
-			pregenerated: nil,
+			pki:          v1alpha1.PKISpec{},
 			expectStable: false,
 		},
 	}
@@ -89,7 +91,7 @@ func TestKubeconfigChecksumWithPregeneratedCertificates(t *testing.T) {
 			tcp.SetName("tenant-01")
 			tcp.SetNamespace("default")
 			tcp.Spec.NetworkProfile.Port = 6443
-			tcp.Spec.PreGeneratedCertificates = tc.pregenerated
+			tcp.Spec.Security.PKI = tc.pki
 			tcp.Status.Certificates.CA.SecretName = "tenant-01-ca"
 			tcp.Status.KubeadmConfig.ConfigmapName = "tenant-01-kubeadm-config"
 

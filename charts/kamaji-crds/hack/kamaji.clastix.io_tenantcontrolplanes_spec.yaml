@@ -9050,136 +9050,221 @@ versions:
                       - message: serviceCidrs must not contain two CIDRs of the same IP family
                         rule: size(self) < 2 || cidr(self[0]).ip().family() != cidr(self[1]).ip().family()
                 type: object
-              preGeneratedCertificates:
-                description: |-
-                  PreGeneratedCertificates allows specifying existing certificates instead of generating new ones.
-                  To renew an expiring pregenerated certificate, update the referenced Secret's data and trigger
-                  rotation via the certs.kamaji.clastix.io/rotate annotation on the target Secret (see the
-                  certificates lifecycle guide).
+              security:
+                default: {}
+                description: Security contains the security settings of the Tenant Control Plane.
                 properties:
-                  apiServer:
-                    description: |-
-                      API Server certificate and key from existing Secret.
-                      If specified, this certificate will be used instead of generating a new one.
-                      The certificate must be signed by the CA specified above or the generated CA.
+                  pki:
+                    default: {}
+                    description: PKI configures the Tenant Control Plane certificates and keys.
                     properties:
-                      certificateKey:
-                        default: tls.crt
-                        description: CertificateKey is the key in the Secret containing the certificate.
-                        type: string
-                      privateKeyKey:
-                        default: tls.key
-                        description: PrivateKeyKey is the key in the Secret containing the private key.
-                        type: string
-                      secretName:
-                        description: SecretName references a Secret containing certificate data
-                        minLength: 1
-                        type: string
-                    required:
-                      - secretName
+                      apiServer:
+                        description: |-
+                          APIServer references the kube-apiserver serving certificate and private key (tls.crt and tls.key).
+                          The certificate must be signed by the CA referenced in ca.
+                        properties:
+                          secretRef:
+                            description: |-
+                              SecretRef points to a Secret in the TenantControlPlane namespace.
+                              For CA, API Server, kubelet client and front-proxy entries the Secret must contain
+                              tls.crt and tls.key (as produced by cert-manager kubernetes Secrets).
+                              ca and frontProxyCA must include tls.key: Kamaji signs kubeconfigs, konnectivity and leaf
+                              certificates with those private keys.
+                              For serviceAccount the Secret may be of any type and must contain tls.key; the public key
+                              is derived from the private key. kubernetes.io/tls is not required and is unsuitable when
+                              only a key is provided, because that type requires tls.crt.
+                            properties:
+                              name:
+                                default: ""
+                                description: |-
+                                  Name of the referent.
+                                  This field is effectively required, but due to backwards compatibility is
+                                  allowed to be empty. Instances of this type with an empty value here are
+                                  almost certainly wrong.
+                                  More info: https://kubernetes.io/docs/concepts/overview/working-with-objects/names/#names
+                                type: string
+                            type: object
+                            x-kubernetes-map-type: atomic
+                        required:
+                          - secretRef
+                        type: object
+                        x-kubernetes-validations:
+                          - message: secretRef.name is required
+                            rule: size(self.secretRef.name) > 0
+                      ca:
+                        description: |-
+                          CA references the Kubernetes CA certificate and private key (tls.crt and tls.key).
+                          Immutable after creation: adding, removing or changing the reference is not supported.
+                        properties:
+                          secretRef:
+                            description: |-
+                              SecretRef points to a Secret in the TenantControlPlane namespace.
+                              For CA, API Server, kubelet client and front-proxy entries the Secret must contain
+                              tls.crt and tls.key (as produced by cert-manager kubernetes Secrets).
+                              ca and frontProxyCA must include tls.key: Kamaji signs kubeconfigs, konnectivity and leaf
+                              certificates with those private keys.
+                              For serviceAccount the Secret may be of any type and must contain tls.key; the public key
+                              is derived from the private key. kubernetes.io/tls is not required and is unsuitable when
+                              only a key is provided, because that type requires tls.crt.
+                            properties:
+                              name:
+                                default: ""
+                                description: |-
+                                  Name of the referent.
+                                  This field is effectively required, but due to backwards compatibility is
+                                  allowed to be empty. Instances of this type with an empty value here are
+                                  almost certainly wrong.
+                                  More info: https://kubernetes.io/docs/concepts/overview/working-with-objects/names/#names
+                                type: string
+                            type: object
+                            x-kubernetes-map-type: atomic
+                        required:
+                          - secretRef
+                        type: object
+                        x-kubernetes-validations:
+                          - message: secretRef.name is required
+                            rule: size(self.secretRef.name) > 0
+                      frontProxyCA:
+                        description: |-
+                          FrontProxyCA references the front-proxy CA certificate and private key (tls.crt and tls.key).
+                          Immutable after creation: adding, removing or changing the reference is not supported.
+                        properties:
+                          secretRef:
+                            description: |-
+                              SecretRef points to a Secret in the TenantControlPlane namespace.
+                              For CA, API Server, kubelet client and front-proxy entries the Secret must contain
+                              tls.crt and tls.key (as produced by cert-manager kubernetes Secrets).
+                              ca and frontProxyCA must include tls.key: Kamaji signs kubeconfigs, konnectivity and leaf
+                              certificates with those private keys.
+                              For serviceAccount the Secret may be of any type and must contain tls.key; the public key
+                              is derived from the private key. kubernetes.io/tls is not required and is unsuitable when
+                              only a key is provided, because that type requires tls.crt.
+                            properties:
+                              name:
+                                default: ""
+                                description: |-
+                                  Name of the referent.
+                                  This field is effectively required, but due to backwards compatibility is
+                                  allowed to be empty. Instances of this type with an empty value here are
+                                  almost certainly wrong.
+                                  More info: https://kubernetes.io/docs/concepts/overview/working-with-objects/names/#names
+                                type: string
+                            type: object
+                            x-kubernetes-map-type: atomic
+                        required:
+                          - secretRef
+                        type: object
+                        x-kubernetes-validations:
+                          - message: secretRef.name is required
+                            rule: size(self.secretRef.name) > 0
+                      frontProxyClient:
+                        description: |-
+                          FrontProxyClient references the front-proxy client certificate and private key (tls.crt and tls.key).
+                          The certificate must be signed by the CA referenced in frontProxyCA.
+                        properties:
+                          secretRef:
+                            description: |-
+                              SecretRef points to a Secret in the TenantControlPlane namespace.
+                              For CA, API Server, kubelet client and front-proxy entries the Secret must contain
+                              tls.crt and tls.key (as produced by cert-manager kubernetes Secrets).
+                              ca and frontProxyCA must include tls.key: Kamaji signs kubeconfigs, konnectivity and leaf
+                              certificates with those private keys.
+                              For serviceAccount the Secret may be of any type and must contain tls.key; the public key
+                              is derived from the private key. kubernetes.io/tls is not required and is unsuitable when
+                              only a key is provided, because that type requires tls.crt.
+                            properties:
+                              name:
+                                default: ""
+                                description: |-
+                                  Name of the referent.
+                                  This field is effectively required, but due to backwards compatibility is
+                                  allowed to be empty. Instances of this type with an empty value here are
+                                  almost certainly wrong.
+                                  More info: https://kubernetes.io/docs/concepts/overview/working-with-objects/names/#names
+                                type: string
+                            type: object
+                            x-kubernetes-map-type: atomic
+                        required:
+                          - secretRef
+                        type: object
+                        x-kubernetes-validations:
+                          - message: secretRef.name is required
+                            rule: size(self.secretRef.name) > 0
+                      kubeletClient:
+                        description: |-
+                          KubeletClient references the API Server to kubelet client certificate and private key (tls.crt and tls.key).
+                          The certificate must be signed by the CA referenced in ca.
+                        properties:
+                          secretRef:
+                            description: |-
+                              SecretRef points to a Secret in the TenantControlPlane namespace.
+                              For CA, API Server, kubelet client and front-proxy entries the Secret must contain
+                              tls.crt and tls.key (as produced by cert-manager kubernetes Secrets).
+                              ca and frontProxyCA must include tls.key: Kamaji signs kubeconfigs, konnectivity and leaf
+                              certificates with those private keys.
+                              For serviceAccount the Secret may be of any type and must contain tls.key; the public key
+                              is derived from the private key. kubernetes.io/tls is not required and is unsuitable when
+                              only a key is provided, because that type requires tls.crt.
+                            properties:
+                              name:
+                                default: ""
+                                description: |-
+                                  Name of the referent.
+                                  This field is effectively required, but due to backwards compatibility is
+                                  allowed to be empty. Instances of this type with an empty value here are
+                                  almost certainly wrong.
+                                  More info: https://kubernetes.io/docs/concepts/overview/working-with-objects/names/#names
+                                type: string
+                            type: object
+                            x-kubernetes-map-type: atomic
+                        required:
+                          - secretRef
+                        type: object
+                        x-kubernetes-validations:
+                          - message: secretRef.name is required
+                            rule: size(self.secretRef.name) > 0
+                      serviceAccount:
+                        description: |-
+                          ServiceAccount references the service-account signing private key (tls.key).
+                          The public key is derived from the private key. Immutable after creation: adding, removing
+                          or changing the reference is not supported.
+                        properties:
+                          secretRef:
+                            description: |-
+                              SecretRef points to a Secret in the TenantControlPlane namespace.
+                              For CA, API Server, kubelet client and front-proxy entries the Secret must contain
+                              tls.crt and tls.key (as produced by cert-manager kubernetes Secrets).
+                              ca and frontProxyCA must include tls.key: Kamaji signs kubeconfigs, konnectivity and leaf
+                              certificates with those private keys.
+                              For serviceAccount the Secret may be of any type and must contain tls.key; the public key
+                              is derived from the private key. kubernetes.io/tls is not required and is unsuitable when
+                              only a key is provided, because that type requires tls.crt.
+                            properties:
+                              name:
+                                default: ""
+                                description: |-
+                                  Name of the referent.
+                                  This field is effectively required, but due to backwards compatibility is
+                                  allowed to be empty. Instances of this type with an empty value here are
+                                  almost certainly wrong.
+                                  More info: https://kubernetes.io/docs/concepts/overview/working-with-objects/names/#names
+                                type: string
+                            type: object
+                            x-kubernetes-map-type: atomic
+                        required:
+                          - secretRef
+                        type: object
+                        x-kubernetes-validations:
+                          - message: secretRef.name is required
+                            rule: size(self.secretRef.name) > 0
                     type: object
-                  ca:
-                    description: |-
-                      CA certificate and key from existing Secret.
-                      If specified, this CA will be used instead of generating a new one.
-                    properties:
-                      certificateKey:
-                        default: tls.crt
-                        description: CertificateKey is the key in the Secret containing the certificate.
-                        type: string
-                      privateKeyKey:
-                        default: tls.key
-                        description: PrivateKeyKey is the key in the Secret containing the private key.
-                        type: string
-                      secretName:
-                        description: SecretName references a Secret containing certificate data
-                        minLength: 1
-                        type: string
-                    required:
-                      - secretName
-                    type: object
-                  frontProxyCA:
-                    description: |-
-                      Front proxy CA certificate and key from existing Secret.
-                      If specified, this CA will be used instead of generating a new one.
-                    properties:
-                      certificateKey:
-                        default: tls.crt
-                        description: CertificateKey is the key in the Secret containing the certificate.
-                        type: string
-                      privateKeyKey:
-                        default: tls.key
-                        description: PrivateKeyKey is the key in the Secret containing the private key.
-                        type: string
-                      secretName:
-                        description: SecretName references a Secret containing certificate data
-                        minLength: 1
-                        type: string
-                    required:
-                      - secretName
-                    type: object
-                  frontProxyClient:
-                    description: |-
-                      Front proxy client certificate and key from existing Secret.
-                      If specified, this certificate will be used instead of generating a new one.
-                      The certificate must be signed by the front proxy CA specified above or the generated front proxy CA.
-                    properties:
-                      certificateKey:
-                        default: tls.crt
-                        description: CertificateKey is the key in the Secret containing the certificate.
-                        type: string
-                      privateKeyKey:
-                        default: tls.key
-                        description: PrivateKeyKey is the key in the Secret containing the private key.
-                        type: string
-                      secretName:
-                        description: SecretName references a Secret containing certificate data
-                        minLength: 1
-                        type: string
-                    required:
-                      - secretName
-                    type: object
-                  kubeletClient:
-                    description: |-
-                      Kubelet client certificate and key from existing Secret.
-                      If specified, this certificate will be used instead of generating a new one.
-                      The certificate must be signed by the CA specified above or the generated CA.
-                    properties:
-                      certificateKey:
-                        default: tls.crt
-                        description: CertificateKey is the key in the Secret containing the certificate.
-                        type: string
-                      privateKeyKey:
-                        default: tls.key
-                        description: PrivateKeyKey is the key in the Secret containing the private key.
-                        type: string
-                      secretName:
-                        description: SecretName references a Secret containing certificate data
-                        minLength: 1
-                        type: string
-                    required:
-                      - secretName
-                    type: object
-                  serviceAccount:
-                    description: |-
-                      Service account key pair from existing Secret.
-                      If specified, this key pair will be used instead of generating a new one.
-                    properties:
-                      privateKeyKey:
-                        default: sa.key
-                        description: PrivateKeyKey is the key in the Secret containing the private key.
-                        type: string
-                      publicKeyKey:
-                        default: sa.pub
-                        description: PublicKeyKey is the key in the Secret containing the public key.
-                        type: string
-                      secretName:
-                        description: SecretName references a Secret containing key data
-                        minLength: 1
-                        type: string
-                    required:
-                      - secretName
-                    type: object
+                    x-kubernetes-validations:
+                      - message: apiServer requires ca
+                        rule: '!has(self.apiServer) || has(self.ca)'
+                      - message: kubeletClient requires ca
+                        rule: '!has(self.kubeletClient) || has(self.ca)'
+                      - message: frontProxyClient requires frontProxyCA
+                        rule: '!has(self.frontProxyClient) || has(self.frontProxyCA)'
                 type: object
               writePermissions:
                 description: |-
@@ -9226,6 +9311,20 @@ versions:
                 rule: '!has(self.controlPlane.service.ipFamilyPolicy) || self.controlPlane.service.ipFamilyPolicy != ''SingleStack'' || !has(self.controlPlane.service.ipFamilies) || size(self.controlPlane.service.ipFamilies) <= 1'
               - message: ipFamilies entries must be unique
                 rule: '!has(self.controlPlane.service.ipFamilies) || size(self.controlPlane.service.ipFamilies) < 2 || self.controlPlane.service.ipFamilies[0] != self.controlPlane.service.ipFamilies[1]'
+              - message: networkProfile.certSANs cannot be set when security.pki.apiServer is provided
+                rule: '!has(self.security.pki.apiServer) || !has(self.networkProfile.certSANs) || size(self.networkProfile.certSANs) == 0'
+              - message: security.pki.ca cannot be set or unset at runtime
+                rule: has(self.security.pki.ca) == has(oldSelf.security.pki.ca)
+              - message: security.pki.ca is immutable
+                rule: '!has(self.security.pki.ca) || !has(oldSelf.security.pki.ca) || self.security.pki.ca == oldSelf.security.pki.ca'
+              - message: security.pki.frontProxyCA cannot be set or unset at runtime
+                rule: has(self.security.pki.frontProxyCA) == has(oldSelf.security.pki.frontProxyCA)
+              - message: security.pki.frontProxyCA is immutable
+                rule: '!has(self.security.pki.frontProxyCA) || !has(oldSelf.security.pki.frontProxyCA) || self.security.pki.frontProxyCA == oldSelf.security.pki.frontProxyCA'
+              - message: security.pki.serviceAccount cannot be set or unset at runtime
+                rule: has(self.security.pki.serviceAccount) == has(oldSelf.security.pki.serviceAccount)
+              - message: security.pki.serviceAccount is immutable
+                rule: '!has(self.security.pki.serviceAccount) || !has(oldSelf.security.pki.serviceAccount) || self.security.pki.serviceAccount == oldSelf.security.pki.serviceAccount'
           status:
             description: TenantControlPlaneStatus defines the observed state of TenantControlPlane.
             properties:

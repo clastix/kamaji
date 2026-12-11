@@ -118,32 +118,34 @@ func (r *APIServerKubeletClientCertificate) mutate(ctx context.Context, tenantCo
 		}
 
 		isRotationRequested := utilities.IsRotationRequested(r.resource)
+		providedKubeletClient := tenantControlPlane.Spec.Security.PKI.KubeletClient
 
-		if checksum := tenantControlPlane.Status.Certificates.APIServerKubeletClient.Checksum; !isRotationRequested && (len(checksum) > 0 && checksum == utilities.GetObjectChecksum(r.resource) || len(r.resource.UID) > 0) {
-			isCAValid, err := crypto.VerifyCertificate(r.resource.Data[kubeadmconstants.APIServerKubeletClientCertName], secretCA.Data[kubeadmconstants.CACertName], x509.ExtKeyUsageClientAuth)
-			if err != nil {
-				logger.Info(fmt.Sprintf("certificate-authority verify failed: %s", err.Error()))
-			}
+		if providedKubeletClient == nil {
+			if checksum := tenantControlPlane.Status.Certificates.APIServerKubeletClient.Checksum; !isRotationRequested && (len(checksum) > 0 && checksum == utilities.GetObjectChecksum(r.resource) || len(r.resource.UID) > 0) {
+				isCAValid, err := crypto.VerifyCertificate(r.resource.Data[kubeadmconstants.APIServerKubeletClientCertName], secretCA.Data[kubeadmconstants.CACertName], x509.ExtKeyUsageClientAuth)
+				if err != nil {
+					logger.Info(fmt.Sprintf("certificate-authority verify failed: %s", err.Error()))
+				}
 
-			isValid, err := crypto.CheckCertificateAndPrivateKeyPairValidity(
-				r.resource.Data[kubeadmconstants.APIServerKubeletClientCertName],
-				r.resource.Data[kubeadmconstants.APIServerKubeletClientKeyName],
-				r.CertExpirationThreshold,
-			)
-			if err != nil {
-				logger.Info(fmt.Sprintf("%s certificate-private_key pair is not valid: %s", kubeadmconstants.APIServerKubeletClientCertAndKeyBaseName, err.Error()))
-			}
+				isValid, err := crypto.CheckCertificateAndPrivateKeyPairValidity(
+					r.resource.Data[kubeadmconstants.APIServerKubeletClientCertName],
+					r.resource.Data[kubeadmconstants.APIServerKubeletClientKeyName],
+					r.CertExpirationThreshold,
+				)
+				if err != nil {
+					logger.Info(fmt.Sprintf("%s certificate-private_key pair is not valid: %s", kubeadmconstants.APIServerKubeletClientCertAndKeyBaseName, err.Error()))
+				}
 
-			if isValid && isCAValid {
-				return nil
+				if isValid && isCAValid {
+					return nil
+				}
 			}
 		}
 
-		// Check if pregenerated Kubelet Client certificate is specified
-		if tenantControlPlane.Spec.PreGeneratedCertificates != nil && tenantControlPlane.Spec.PreGeneratedCertificates.KubeletClient != nil {
-			logger.Info("Using pregenerated Kubelet Client certificate")
-			if err := r.usePreGeneratedKubeletClientCertificate(ctx, tenantControlPlane); err != nil {
-				logger.Error(err, "cannot use pregenerated Kubelet Client certificate")
+		if providedKubeletClient != nil {
+			logger.Info("Using provided Kubelet Client certificate")
+			if err := r.useProvidedKubeletClientCertificate(ctx, tenantControlPlane, providedKubeletClient); err != nil {
+				logger.Error(err, "cannot use provided Kubelet Client certificate")
 
 				return err
 			}
@@ -181,38 +183,10 @@ func (r *APIServerKubeletClientCertificate) mutate(ctx context.Context, tenantCo
 	}
 }
 
-func (r *APIServerKubeletClientCertificate) usePreGeneratedKubeletClientCertificate(ctx context.Context, tenantControlPlane *kamajiv1alpha1.TenantControlPlane) error {
-	certRef := tenantControlPlane.Spec.PreGeneratedCertificates.KubeletClient
-
-	// Secrets must be in the same namespace as the TenantControlPlane
-	secretKey := k8stypes.NamespacedName{
-		Name:      certRef.SecretName,
-		Namespace: tenantControlPlane.GetNamespace(),
-	}
-
-	secret := &corev1.Secret{}
-	if err := r.Client.Get(ctx, secretKey, secret); err != nil {
-		return fmt.Errorf("failed to get secret %s: %w", secretKey, err)
-	}
-
-	certKey := certRef.CertificateKey
-	if certKey == "" {
-		certKey = corev1.TLSCertKey
-	}
-
-	privKeyKey := certRef.PrivateKeyKey
-	if privKeyKey == "" {
-		privKeyKey = corev1.TLSPrivateKeyKey
-	}
-
-	certData, exists := secret.Data[certKey]
-	if !exists {
-		return fmt.Errorf("certificate key %s not found in secret %s", certKey, secretKey)
-	}
-
-	privKeyData, exists := secret.Data[privKeyKey]
-	if !exists {
-		return fmt.Errorf("private key %s not found in secret %s", privKeyKey, secretKey)
+func (r *APIServerKubeletClientCertificate) useProvidedKubeletClientCertificate(ctx context.Context, tenantControlPlane *kamajiv1alpha1.TenantControlPlane, certRef *kamajiv1alpha1.PKICertificate) error {
+	certData, privKeyData, err := loadPKICertificateAndKey(ctx, r.Client, tenantControlPlane.GetNamespace(), certRef)
+	if err != nil {
+		return err
 	}
 
 	r.resource.Data = map[string][]byte{
