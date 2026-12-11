@@ -34,15 +34,17 @@ import (
 	"github.com/clastix/kamaji/controllers/soot/controllers"
 	kamajierrors "github.com/clastix/kamaji/controllers/soot/controllers/errors"
 	"github.com/clastix/kamaji/controllers/utils"
+	"github.com/clastix/kamaji/internal/metrics"
 	"github.com/clastix/kamaji/internal/resources"
 	"github.com/clastix/kamaji/internal/utilities"
 )
 
 type sootItem struct {
-	certificateSha string
-	triggers       []chan event.GenericEvent
-	cancelFn       context.CancelFunc
-	completedCh    chan struct{}
+	certificateSha  string
+	controllerNames []string
+	triggers        []chan event.GenericEvent
+	cancelFn        context.CancelFunc
+	completedCh     chan struct{}
 }
 
 type sootMap map[string]sootItem
@@ -51,6 +53,23 @@ const (
 	sootManagerAnnotation       = "kamaji.clastix.io/soot"
 	sootManagerFailedAnnotation = "failed"
 )
+
+// Suffixes of the soot controller names, prefixed by the TenantControlPlane namespace and name.
+const (
+	sootControllerWritePermissions = "writepermissions"
+	sootControllerMigrate          = "migrate"
+	sootControllerKonnectivity     = "konnectivity"
+	sootControllerKubeProxy        = "kubeproxy"
+	sootControllerCoreDNS          = "coredns"
+	sootControllerKubeadmConfig    = "kubeadmconfig"
+	sootControllerKubeletConfig    = "kubeletconfig"
+	sootControllerBootstrapToken   = "bootstraptoken"
+	sootControllerKubeadmRBAC      = "kubeadmrbac"
+)
+
+func sootControllerName(prefix, suffix string) string {
+	return prefix + "-" + suffix
+}
 
 type Manager struct {
 	sootMap sootMap
@@ -62,6 +81,8 @@ type Manager struct {
 	MigrateServiceName      string
 	MigrateServiceNamespace string
 	AdminClient             client.Client
+	// RetiredControllers hides the metrics of the soot controllers once their manager is stopped.
+	RetiredControllers *metrics.RetiredControllers
 }
 
 // retrieveTenantControlPlane is the function used to let an underlying controller of the soot manager
@@ -131,6 +152,8 @@ func (m *Manager) stop(ctx context.Context, tcpName string) {
 
 		break
 	}
+
+	m.RetiredControllers.Retire(v.controllerNames...)
 
 	delete(m.sootMap, tcpName)
 }
@@ -291,7 +314,7 @@ func (m *Manager) Reconcile(ctx context.Context, request reconcile.Request) (res
 		WebhookServiceName:        m.MigrateServiceName,
 		WebhookCABundle:           m.MigrateCABundle,
 		TriggerChannel:            make(chan event.GenericEvent, utils.CoalesceTriggerChannelBufferSize),
-		ControllerName:            fmt.Sprintf("%s-writepermissions", controllerNamePrefix),
+		ControllerName:            sootControllerName(controllerNamePrefix, sootControllerWritePermissions),
 	}
 	if err = writePermissions.SetupWithManager(mgr); err != nil {
 		return reconcile.Result{}, err
@@ -305,7 +328,7 @@ func (m *Manager) Reconcile(ctx context.Context, request reconcile.Request) (res
 		Client:                    mgr.GetClient(),
 		Logger:                    mgr.GetLogger().WithName("migrate"),
 		TriggerChannel:            make(chan event.GenericEvent, utils.CoalesceTriggerChannelBufferSize),
-		ControllerName:            fmt.Sprintf("%s-migrate", controllerNamePrefix),
+		ControllerName:            sootControllerName(controllerNamePrefix, sootControllerMigrate),
 	}
 	if err = migrate.SetupWithManager(mgr); err != nil {
 		return reconcile.Result{}, err
@@ -316,7 +339,7 @@ func (m *Manager) Reconcile(ctx context.Context, request reconcile.Request) (res
 		GetTenantControlPlaneFunc: m.retrieveTenantControlPlane(tcpCtx, request),
 		Logger:                    mgr.GetLogger().WithName("konnectivity_agent"),
 		TriggerChannel:            make(chan event.GenericEvent, utils.CoalesceTriggerChannelBufferSize),
-		ControllerName:            fmt.Sprintf("%s-konnectivity", controllerNamePrefix),
+		ControllerName:            sootControllerName(controllerNamePrefix, sootControllerKonnectivity),
 	}
 	if err = konnectivityAgent.SetupWithManager(mgr); err != nil {
 		return reconcile.Result{}, err
@@ -327,7 +350,7 @@ func (m *Manager) Reconcile(ctx context.Context, request reconcile.Request) (res
 		GetTenantControlPlaneFunc: m.retrieveTenantControlPlane(tcpCtx, request),
 		Logger:                    mgr.GetLogger().WithName("kube_proxy"),
 		TriggerChannel:            make(chan event.GenericEvent, utils.CoalesceTriggerChannelBufferSize),
-		ControllerName:            fmt.Sprintf("%s-kubeproxy", controllerNamePrefix),
+		ControllerName:            sootControllerName(controllerNamePrefix, sootControllerKubeProxy),
 	}
 	if err = kubeProxy.SetupWithManager(mgr); err != nil {
 		return reconcile.Result{}, err
@@ -338,7 +361,7 @@ func (m *Manager) Reconcile(ctx context.Context, request reconcile.Request) (res
 		GetTenantControlPlaneFunc: m.retrieveTenantControlPlane(tcpCtx, request),
 		Logger:                    mgr.GetLogger().WithName("coredns"),
 		TriggerChannel:            make(chan event.GenericEvent, utils.CoalesceTriggerChannelBufferSize),
-		ControllerName:            fmt.Sprintf("%s-coredns", controllerNamePrefix),
+		ControllerName:            sootControllerName(controllerNamePrefix, sootControllerCoreDNS),
 	}
 	if err = coreDNS.SetupWithManager(mgr); err != nil {
 		return reconcile.Result{}, err
@@ -351,7 +374,7 @@ func (m *Manager) Reconcile(ctx context.Context, request reconcile.Request) (res
 			Phase:  resources.PhaseUploadConfigKubeadm,
 		},
 		TriggerChannel: make(chan event.GenericEvent, utils.CoalesceTriggerChannelBufferSize),
-		ControllerName: fmt.Sprintf("%s-kubeadmconfig", controllerNamePrefix),
+		ControllerName: sootControllerName(controllerNamePrefix, sootControllerKubeadmConfig),
 	}
 	if err = uploadKubeadmConfig.SetupWithManager(mgr); err != nil {
 		return reconcile.Result{}, err
@@ -364,7 +387,7 @@ func (m *Manager) Reconcile(ctx context.Context, request reconcile.Request) (res
 			Phase:  resources.PhaseUploadConfigKubelet,
 		},
 		TriggerChannel: make(chan event.GenericEvent, utils.CoalesceTriggerChannelBufferSize),
-		ControllerName: fmt.Sprintf("%s-kubeletconfig", controllerNamePrefix),
+		ControllerName: sootControllerName(controllerNamePrefix, sootControllerKubeletConfig),
 	}
 	if err = uploadKubeletConfig.SetupWithManager(mgr); err != nil {
 		return reconcile.Result{}, err
@@ -377,7 +400,7 @@ func (m *Manager) Reconcile(ctx context.Context, request reconcile.Request) (res
 			Phase:  resources.PhaseBootstrapToken,
 		},
 		TriggerChannel: make(chan event.GenericEvent, utils.CoalesceTriggerChannelBufferSize),
-		ControllerName: fmt.Sprintf("%s-bootstraptoken", controllerNamePrefix),
+		ControllerName: sootControllerName(controllerNamePrefix, sootControllerBootstrapToken),
 	}
 	if err = bootstrapToken.SetupWithManager(mgr); err != nil {
 		return reconcile.Result{}, err
@@ -390,7 +413,7 @@ func (m *Manager) Reconcile(ctx context.Context, request reconcile.Request) (res
 			Phase:  resources.PhaseClusterAdminRBAC,
 		},
 		TriggerChannel: make(chan event.GenericEvent, utils.CoalesceTriggerChannelBufferSize),
-		ControllerName: fmt.Sprintf("%s-kubeadmrbac", controllerNamePrefix),
+		ControllerName: sootControllerName(controllerNamePrefix, sootControllerKubeadmRBAC),
 	}
 	if err = kubeadmRbac.SetupWithManager(mgr); err != nil {
 		return reconcile.Result{}, err
@@ -423,8 +446,22 @@ func (m *Manager) Reconcile(ctx context.Context, request reconcile.Request) (res
 		close(completedCh)
 	}()
 
+	controllerNames := []string{
+		writePermissions.ControllerName,
+		migrate.ControllerName,
+		konnectivityAgent.ControllerName,
+		kubeProxy.ControllerName,
+		coreDNS.ControllerName,
+		uploadKubeadmConfig.ControllerName,
+		uploadKubeletConfig.ControllerName,
+		bootstrapToken.ControllerName,
+		kubeadmRbac.ControllerName,
+	}
+	m.RetiredControllers.Revive(controllerNames...)
+
 	m.sootMap[request.NamespacedName.String()] = sootItem{
-		certificateSha: tcp.Status.KubeConfig.Admin.Checksum,
+		certificateSha:  tcp.Status.KubeConfig.Admin.Checksum,
+		controllerNames: controllerNames,
 		triggers: []chan event.GenericEvent{
 			writePermissions.TriggerChannel,
 			migrate.TriggerChannel,
