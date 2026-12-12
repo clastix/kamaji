@@ -143,7 +143,7 @@ Given the sensibility of such operation, the `Secret` controller will not check 
 
 When `spec.security.pki` references external certificates from a Secret (managed by an external PKI such as cert-manager), Kamaji copies that Secret's data into the managed target certificate Secret rather than generating a new pair.
 
-Kamaji watches the referenced Secrets. When the source Secret is updated in place (for example by cert-manager renewal), Kamaji re-reads it, updates the target Secret, and rolls the Tenant Control Plane.
+Kamaji watches the referenced Secrets. When the source Secret's certificate material changes in place (for example by cert-manager renewal), Kamaji re-reads it, updates the target Secret, and rolls the Tenant Control Plane. A source Secret update that does not change `tls.crt` / `tls.key` is a no-op: Kamaji does not mark the TenantControlPlane as `CertificateAuthorityRotating` and does not bump certificate `lastUpdate` timestamps.
 
 You can also force a re-read with the `certs.kamaji.clastix.io/rotate` annotation on the **managed** target Secret:
 
@@ -154,8 +154,8 @@ secret/<tcp-name>-ca annotated
 
 For other provided certificates, use the corresponding target Secret names: `<tcp-name>-api-server-certificate`, `<tcp-name>-api-server-kubelet-client-certificate`, `<tcp-name>-front-proxy-ca-certificate`, `<tcp-name>-front-proxy-client-certificate`, or `<tcp-name>-sa-certificate`.
 
-Automatic near-expiry rotation via the `CertificateLifecycle` controller also applies to provided certificates: if `--certificate-expiration-deadline` is configured (default: 1 day before expiry), the controller will trigger rotation when the cert in the target Secret approaches expiration.
+Automatic near-expiry rotation via the `CertificateLifecycle` controller also applies to provided certificates: if `--certificate-expiration-deadline` is configured (default: 1 day before expiry), the controller will trigger rotation when the cert in the target Secret approaches expiration. For provided certificates that still means re-reading the source Secret; renew the source before the deadline, or near-expiry only re-copies the same material.
 
 Note: If the provided certificate is a Certificate Authority, the same node-level redistribution caveats documented in the "Certificate Authority rotation" section above apply.
 
-See also the [provided certificates guide](pregenerated-certificates.md). 
+See also the [provided certificates guide](pregenerated-certificates.md).

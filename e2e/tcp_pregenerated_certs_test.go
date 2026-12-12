@@ -21,6 +21,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 	pointer "k8s.io/utils/ptr"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	kamajiv1alpha1 "github.com/clastix/kamaji/api/v1alpha1"
 )
@@ -95,10 +96,10 @@ var _ = Describe("Deploy TenantControlPlane with provided PKI certificates", fun
 						Address: "172.18.0.3",
 					},
 					Kubernetes: kamajiv1alpha1.KubernetesSpec{
-						Version: "v1.23.6",
+						Version: kamajiv1alpha1.DefaultKubernetesVersion,
 						Kubelet: kamajiv1alpha1.KubeletSpec{
 							ConfigurationJSONPatches: kamajiv1alpha1.JSONPatches{
-								{Op: "add", Path: "/cgroupDriver", Value: &apiextensionsv1.JSON{Raw: []byte(`"cgroupfs"`)}},
+								{Op: "replace", Path: "/cgroupDriver", Value: &apiextensionsv1.JSON{Raw: []byte(`"cgroupfs"`)}},
 							},
 						},
 					},
@@ -148,6 +149,38 @@ var _ = Describe("Deploy TenantControlPlane with provided PKI certificates", fun
 
 			Expect(createdSecret.Data).To(HaveKey(corev1.TLSCertKey))
 			Expect(createdSecret.Data[corev1.TLSCertKey]).To(Equal(caSecret.Data[corev1.TLSCertKey]))
+
+			StatusMustEqualTo(tcp, kamajiv1alpha1.VersionReady)
+			ReadyConditionMustEqualTo(tcp, metav1.ConditionTrue, string(kamajiv1alpha1.VersionReady))
+		})
+
+		It("should stay Ready when the provided CA Secret is touched without material change", func() {
+			Expect(k8sClient.Create(context.Background(), tcp)).To(Succeed())
+			DeferCleanup(func() {
+				Expect(k8sClient.Delete(context.Background(), tcp)).To(Succeed())
+			})
+
+			StatusMustEqualTo(tcp, kamajiv1alpha1.VersionReady)
+			ReadyConditionMustEqualTo(tcp, metav1.ConditionTrue, string(kamajiv1alpha1.VersionReady))
+
+			Expect(k8sClient.Get(context.Background(), client.ObjectKeyFromObject(tcp), tcp)).To(Succeed())
+			caLastUpdate := tcp.Status.Certificates.CA.LastUpdate.DeepCopy()
+			Expect(caLastUpdate).NotTo(BeNil())
+			Expect(caLastUpdate.IsZero()).To(BeFalse())
+
+			Expect(k8sClient.Get(context.Background(), client.ObjectKeyFromObject(caSecret), caSecret)).To(Succeed())
+			if caSecret.Annotations == nil {
+				caSecret.Annotations = map[string]string{}
+			}
+			caSecret.Annotations["e2e.kamaji.clastix.io/touch"] = time.Now().UTC().Format(time.RFC3339Nano)
+			Expect(k8sClient.Update(context.Background(), caSecret)).To(Succeed())
+
+			Consistently(func(g Gomega) {
+				g.Expect(k8sClient.Get(context.Background(), client.ObjectKeyFromObject(tcp), tcp)).To(Succeed())
+				g.Expect(tcp.Status.Kubernetes.Version.Status).NotTo(BeNil())
+				g.Expect(*tcp.Status.Kubernetes.Version.Status).To(Equal(kamajiv1alpha1.VersionReady))
+				g.Expect(tcp.Status.Certificates.CA.LastUpdate.Equal(caLastUpdate)).To(BeTrue())
+			}, "30s", "2s").Should(Succeed())
 		})
 
 		It("should reject creation when the provided secret doesn't exist", func() {

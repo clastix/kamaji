@@ -131,7 +131,7 @@ spec:
     service:
       serviceType: ClusterIP
   kubernetes:
-    version: v1.31.0
+    version: v1.36.0
   security:
     pki:
       ca:
@@ -149,3 +149,9 @@ change, copies the new material into the managed certificate Secret, and rolls
 the Tenant Control Plane. You can still force a re-read with the
 `certs.kamaji.clastix.io/rotate` annotation on the **managed** target Secret
 (see the [certificates lifecycle](certs-lifecycle.md) guide).
+
+If the source Secret is reconciled without changing `tls.crt` / `tls.key`
+(for example an ExternalSecret refresh that only bumps `resourceVersion`),
+Kamaji leaves the managed CA Secret and TenantControlPlane status alone: it
+does not enter `CertificateAuthorityRotating` and does not bump
+`status.certificates.ca.lastUpdate`.
