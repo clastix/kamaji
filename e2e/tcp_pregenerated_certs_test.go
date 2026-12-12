@@ -21,11 +21,17 @@ import (
 	apiextensionsv1 "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
+	kubeadmconstants "k8s.io/kubernetes/cmd/kubeadm/app/constants"
 	pointer "k8s.io/utils/ptr"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	kamajiv1alpha1 "github.com/clastix/kamaji/api/v1alpha1"
 )
+
+func uniqueName(prefix string) string {
+	// Keep names short: TCP-derived Secret names must stay within the 63-char DNS label limit.
+	return fmt.Sprintf("%s-%x", prefix, time.Now().UnixNano()&0xffffffff)
+}
 
 type testCertificatePair struct {
 	certPEM []byte
@@ -196,10 +202,11 @@ var _ = Describe("Deploy TenantControlPlane with provided PKI certificates", fun
 
 		BeforeEach(func() {
 			caCertData, caKeyData := generateTestCertificate()
+			caSecretName := uniqueName("pregen-ca-cert")
 
 			caSecret = &corev1.Secret{
 				ObjectMeta: metav1.ObjectMeta{
-					Name:      "pregen-ca-cert",
+					Name:      caSecretName,
 					Namespace: "default",
 				},
 				Type: corev1.SecretTypeTLS,
@@ -209,10 +216,10 @@ var _ = Describe("Deploy TenantControlPlane with provided PKI certificates", fun
 				},
 			}
 
-			tcp = baseProvidedTCP("tcp-pregenerated")
+			tcp = baseProvidedTCP(uniqueName("tcp-pregenerated"))
 			tcp.Spec.Security.PKI = kamajiv1alpha1.PKISpec{
 				CA: &kamajiv1alpha1.PKICertificate{
-					SecretRef: corev1.LocalObjectReference{Name: "pregen-ca-cert"},
+					SecretRef: corev1.LocalObjectReference{Name: caSecretName},
 				},
 			}
 		})
@@ -232,7 +239,7 @@ var _ = Describe("Deploy TenantControlPlane with provided PKI certificates", fun
 				}
 
 				return ""
-			}, "2m", "5s").Should(Equal("tcp-pregenerated-ca"))
+			}, "2m", "5s").Should(Equal(tcp.Name + "-ca"))
 
 			Expect(tcp.Status.Certificates.CA.Checksum).NotTo(BeEmpty())
 			Expect(tcp.Status.Certificates.CA.LastUpdate).NotTo(BeZero())
@@ -277,7 +284,7 @@ var _ = Describe("Deploy TenantControlPlane with provided PKI certificates", fun
 		})
 
 		It("should reject creation when the provided secret doesn't exist", func() {
-			tcpWithBadSecret := baseProvidedTCP(fmt.Sprintf("tcp-pregenerated-reject-%d", time.Now().UnixNano()))
+			tcpWithBadSecret := baseProvidedTCP(uniqueName("tcp-pregenerated-reject"))
 			tcpWithBadSecret.Spec.Security.PKI = kamajiv1alpha1.PKISpec{
 				CA: &kamajiv1alpha1.PKICertificate{
 					SecretRef: corev1.LocalObjectReference{Name: "non-existent-ca"},
@@ -300,7 +307,7 @@ var _ = Describe("Deploy TenantControlPlane with provided PKI certificates", fun
 		It("should reject certSANs when apiServer is provided", func() {
 			apiSecret := &corev1.Secret{
 				ObjectMeta: metav1.ObjectMeta{
-					Name:      "pregen-api-cert",
+					Name:      uniqueName("pregen-api-cert"),
 					Namespace: "default",
 				},
 				Type: corev1.SecretTypeTLS,
@@ -323,13 +330,21 @@ var _ = Describe("Deploy TenantControlPlane with provided PKI certificates", fun
 
 	Context("using a full provided PKI set", func() {
 		It("should reach Ready with ca, apiServer, kubeletClient, frontProxyCA, frontProxyClient and serviceAccount", func() {
+			tcpName := uniqueName("tcp-pki-full")
+			caSecretName := uniqueName("pregen-full-ca")
+			apiSecretName := uniqueName("pregen-full-api")
+			kubeletSecretName := uniqueName("pregen-full-kubelet-client")
+			frontProxyCASecretName := uniqueName("pregen-full-front-proxy-ca")
+			frontProxyClientSecretName := uniqueName("pregen-full-front-proxy-client")
+			saSecretName := uniqueName("pregen-full-sa")
+
 			ca := mustGenerateCA("tcp-full-ca")
 			frontProxyCA := mustGenerateCA("tcp-full-front-proxy-ca")
 			apiServer := mustGenerateLeaf(
 				ca,
 				"kube-apiserver",
 				[]x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
-				[]string{"kubernetes", "kubernetes.default", "kubernetes.default.svc", "kubernetes.default.svc.cluster.local", "tcp-pki-full.default.svc"},
+				[]string{"kubernetes", "kubernetes.default", "kubernetes.default.svc", "kubernetes.default.svc.cluster.local", tcpName + ".default.svc"},
 				[]net.IP{net.ParseIP("172.18.0.3"), net.ParseIP("10.96.0.1")},
 			)
 			kubeletClient := mustGenerateLeaf(
@@ -348,32 +363,32 @@ var _ = Describe("Deploy TenantControlPlane with provided PKI certificates", fun
 			)
 			saKey := mustGenerateServiceAccountKey()
 
-			createSecret(newTLSSecret("pregen-full-ca", ca))
-			createSecret(newTLSSecret("pregen-full-api", apiServer))
-			createSecret(newTLSSecret("pregen-full-kubelet-client", kubeletClient))
-			createSecret(newTLSSecret("pregen-full-front-proxy-ca", frontProxyCA))
-			createSecret(newTLSSecret("pregen-full-front-proxy-client", frontProxyClient))
-			createSecret(newServiceAccountSecret("pregen-full-sa", saKey))
+			createSecret(newTLSSecret(caSecretName, ca))
+			createSecret(newTLSSecret(apiSecretName, apiServer))
+			createSecret(newTLSSecret(kubeletSecretName, kubeletClient))
+			createSecret(newTLSSecret(frontProxyCASecretName, frontProxyCA))
+			createSecret(newTLSSecret(frontProxyClientSecretName, frontProxyClient))
+			createSecret(newServiceAccountSecret(saSecretName, saKey))
 
-			tcp := baseProvidedTCP("tcp-pki-full")
+			tcp := baseProvidedTCP(tcpName)
 			tcp.Spec.Security.PKI = kamajiv1alpha1.PKISpec{
 				CA: &kamajiv1alpha1.PKICertificate{
-					SecretRef: corev1.LocalObjectReference{Name: "pregen-full-ca"},
+					SecretRef: corev1.LocalObjectReference{Name: caSecretName},
 				},
 				APIServer: &kamajiv1alpha1.PKICertificate{
-					SecretRef: corev1.LocalObjectReference{Name: "pregen-full-api"},
+					SecretRef: corev1.LocalObjectReference{Name: apiSecretName},
 				},
 				KubeletClient: &kamajiv1alpha1.PKICertificate{
-					SecretRef: corev1.LocalObjectReference{Name: "pregen-full-kubelet-client"},
+					SecretRef: corev1.LocalObjectReference{Name: kubeletSecretName},
 				},
 				FrontProxyCA: &kamajiv1alpha1.PKICertificate{
-					SecretRef: corev1.LocalObjectReference{Name: "pregen-full-front-proxy-ca"},
+					SecretRef: corev1.LocalObjectReference{Name: frontProxyCASecretName},
 				},
 				FrontProxyClient: &kamajiv1alpha1.PKICertificate{
-					SecretRef: corev1.LocalObjectReference{Name: "pregen-full-front-proxy-client"},
+					SecretRef: corev1.LocalObjectReference{Name: frontProxyClientSecretName},
 				},
 				ServiceAccount: &kamajiv1alpha1.PKICertificate{
-					SecretRef: corev1.LocalObjectReference{Name: "pregen-full-sa"},
+					SecretRef: corev1.LocalObjectReference{Name: saSecretName},
 				},
 			}
 			createTCP(tcp)
@@ -382,30 +397,32 @@ var _ = Describe("Deploy TenantControlPlane with provided PKI certificates", fun
 			ReadyConditionMustEqualTo(tcp, metav1.ConditionTrue, string(kamajiv1alpha1.VersionReady))
 
 			Expect(k8sClient.Get(context.Background(), client.ObjectKeyFromObject(tcp), tcp)).To(Succeed())
-			Expect(tcp.Status.Certificates.CA.SecretName).To(Equal("tcp-pki-full-ca"))
-			Expect(tcp.Status.Certificates.APIServer.SecretName).To(Equal("tcp-pki-full-api-server-certificate"))
-			Expect(tcp.Status.Certificates.APIServerKubeletClient.SecretName).To(Equal("tcp-pki-full-api-server-kubelet-client-certificate"))
-			Expect(tcp.Status.Certificates.FrontProxyCA.SecretName).To(Equal("tcp-pki-full-front-proxy-ca-certificate"))
-			Expect(tcp.Status.Certificates.FrontProxyClient.SecretName).To(Equal("tcp-pki-full-front-proxy-client-certificate"))
-			Expect(tcp.Status.Certificates.SA.SecretName).To(Equal("tcp-pki-full-sa-certificate"))
+			Expect(tcp.Status.Certificates.CA.SecretName).To(Equal(tcpName + "-ca"))
+			Expect(tcp.Status.Certificates.APIServer.SecretName).To(Equal(tcpName + "-api-server-certificate"))
+			Expect(tcp.Status.Certificates.APIServerKubeletClient.SecretName).To(Equal(tcpName + "-api-server-kubelet-client-certificate"))
+			Expect(tcp.Status.Certificates.FrontProxyCA.SecretName).To(Equal(tcpName + "-front-proxy-ca-certificate"))
+			Expect(tcp.Status.Certificates.FrontProxyClient.SecretName).To(Equal(tcpName + "-front-proxy-client-certificate"))
+			Expect(tcp.Status.Certificates.SA.SecretName).To(Equal(tcpName + "-sa-certificate"))
 
 			managedAPI := &corev1.Secret{}
 			Expect(k8sClient.Get(context.Background(), types.NamespacedName{
 				Name:      tcp.Status.Certificates.APIServer.SecretName,
 				Namespace: tcp.Namespace,
 			}, managedAPI)).To(Succeed())
-			Expect(managedAPI.Data[corev1.TLSCertKey]).To(Equal(apiServer.certPEM))
+			Expect(managedAPI.Data[kubeadmconstants.APIServerCertName]).To(Equal(apiServer.certPEM))
+			Expect(managedAPI.Data[kubeadmconstants.APIServerKeyName]).To(Equal(apiServer.keyPEM))
 		})
 
 		It("should reject apiServer without ca", func() {
 			ca := mustGenerateCA("tcp-api-without-ca")
 			apiServer := mustGenerateLeaf(ca, "kube-apiserver", []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth}, nil, []net.IP{net.ParseIP("172.18.0.3")})
-			createSecret(newTLSSecret("pregen-api-only", apiServer))
+			apiSecretName := uniqueName("pregen-api-only")
+			createSecret(newTLSSecret(apiSecretName, apiServer))
 
-			tcp := baseProvidedTCP(fmt.Sprintf("tcp-api-without-ca-%d", time.Now().UnixNano()))
+			tcp := baseProvidedTCP(uniqueName("tcp-api-without-ca"))
 			tcp.Spec.Security.PKI = kamajiv1alpha1.PKISpec{
 				APIServer: &kamajiv1alpha1.PKICertificate{
-					SecretRef: corev1.LocalObjectReference{Name: "pregen-api-only"},
+					SecretRef: corev1.LocalObjectReference{Name: apiSecretName},
 				},
 			}
 
@@ -417,12 +434,13 @@ var _ = Describe("Deploy TenantControlPlane with provided PKI certificates", fun
 		It("should reject kubeletClient without ca", func() {
 			ca := mustGenerateCA("tcp-kubelet-without-ca")
 			kubeletClient := mustGenerateLeaf(ca, "kube-apiserver-kubelet-client", []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth}, nil, nil)
-			createSecret(newTLSSecret("pregen-kubelet-only", kubeletClient))
+			kubeletSecretName := uniqueName("pregen-kubelet-only")
+			createSecret(newTLSSecret(kubeletSecretName, kubeletClient))
 
-			tcp := baseProvidedTCP(fmt.Sprintf("tcp-kubelet-without-ca-%d", time.Now().UnixNano()))
+			tcp := baseProvidedTCP(uniqueName("tcp-kubelet-without-ca"))
 			tcp.Spec.Security.PKI = kamajiv1alpha1.PKISpec{
 				KubeletClient: &kamajiv1alpha1.PKICertificate{
-					SecretRef: corev1.LocalObjectReference{Name: "pregen-kubelet-only"},
+					SecretRef: corev1.LocalObjectReference{Name: kubeletSecretName},
 				},
 			}
 
@@ -434,12 +452,13 @@ var _ = Describe("Deploy TenantControlPlane with provided PKI certificates", fun
 		It("should reject frontProxyClient without frontProxyCA", func() {
 			frontProxyCA := mustGenerateCA("tcp-fp-without-ca")
 			frontProxyClient := mustGenerateLeaf(frontProxyCA, "front-proxy-client", []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth}, nil, nil)
-			createSecret(newTLSSecret("pregen-fp-client-only", frontProxyClient))
+			frontProxyClientSecretName := uniqueName("pregen-fp-client-only")
+			createSecret(newTLSSecret(frontProxyClientSecretName, frontProxyClient))
 
-			tcp := baseProvidedTCP(fmt.Sprintf("tcp-fp-without-ca-%d", time.Now().UnixNano()))
+			tcp := baseProvidedTCP(uniqueName("tcp-fp-without-ca"))
 			tcp.Spec.Security.PKI = kamajiv1alpha1.PKISpec{
 				FrontProxyClient: &kamajiv1alpha1.PKICertificate{
-					SecretRef: corev1.LocalObjectReference{Name: "pregen-fp-client-only"},
+					SecretRef: corev1.LocalObjectReference{Name: frontProxyClientSecretName},
 				},
 			}
 
@@ -452,20 +471,22 @@ var _ = Describe("Deploy TenantControlPlane with provided PKI certificates", fun
 	Context("PKI immutability", func() {
 		It("should reject setting, unsetting or changing ca after creation", func() {
 			ca := mustGenerateCA("tcp-ca-immutable")
-			createSecret(newTLSSecret("pregen-ca-immutable", ca))
-			createSecret(newTLSSecret("pregen-ca-immutable-other", mustGenerateCA("tcp-ca-immutable-other")))
+			caSecretName := uniqueName("pregen-ca-immutable")
+			otherCASecretName := uniqueName("pregen-ca-immutable-other")
+			createSecret(newTLSSecret(caSecretName, ca))
+			createSecret(newTLSSecret(otherCASecretName, mustGenerateCA("tcp-ca-immutable-other")))
 
-			tcp := baseProvidedTCP("tcp-ca-immutable")
+			tcp := baseProvidedTCP(uniqueName("tcp-ca-immutable"))
 			tcp.Spec.Security.PKI = kamajiv1alpha1.PKISpec{
 				CA: &kamajiv1alpha1.PKICertificate{
-					SecretRef: corev1.LocalObjectReference{Name: "pregen-ca-immutable"},
+					SecretRef: corev1.LocalObjectReference{Name: caSecretName},
 				},
 			}
 			createTCP(tcp)
 			StatusMustEqualTo(tcp, kamajiv1alpha1.VersionReady)
 
 			Expect(k8sClient.Get(context.Background(), client.ObjectKeyFromObject(tcp), tcp)).To(Succeed())
-			tcp.Spec.Security.PKI.CA.SecretRef.Name = "pregen-ca-immutable-other"
+			tcp.Spec.Security.PKI.CA.SecretRef.Name = otherCASecretName
 			err := k8sClient.Update(context.Background(), tcp)
 			Expect(err).To(HaveOccurred())
 			Expect(err.Error()).To(Or(
@@ -479,13 +500,13 @@ var _ = Describe("Deploy TenantControlPlane with provided PKI certificates", fun
 			Expect(err).To(HaveOccurred())
 			Expect(err.Error()).To(ContainSubstring("security.pki.ca cannot be set or unset at runtime"))
 
-			withoutCA := baseProvidedTCP("tcp-ca-set-later")
+			withoutCA := baseProvidedTCP(uniqueName("tcp-ca-set-later"))
 			createTCP(withoutCA)
 			StatusMustEqualTo(withoutCA, kamajiv1alpha1.VersionReady)
 
 			Expect(k8sClient.Get(context.Background(), client.ObjectKeyFromObject(withoutCA), withoutCA)).To(Succeed())
 			withoutCA.Spec.Security.PKI.CA = &kamajiv1alpha1.PKICertificate{
-				SecretRef: corev1.LocalObjectReference{Name: "pregen-ca-immutable"},
+				SecretRef: corev1.LocalObjectReference{Name: caSecretName},
 			}
 			err = k8sClient.Update(context.Background(), withoutCA)
 			Expect(err).To(HaveOccurred())
@@ -494,20 +515,22 @@ var _ = Describe("Deploy TenantControlPlane with provided PKI certificates", fun
 
 		It("should reject setting, unsetting or changing frontProxyCA after creation", func() {
 			frontProxyCA := mustGenerateCA("tcp-fpca-immutable")
-			createSecret(newTLSSecret("pregen-fpca-immutable", frontProxyCA))
-			createSecret(newTLSSecret("pregen-fpca-immutable-other", mustGenerateCA("tcp-fpca-immutable-other")))
+			fpcaSecretName := uniqueName("pregen-fpca-immutable")
+			otherFPCASecretName := uniqueName("pregen-fpca-immutable-other")
+			createSecret(newTLSSecret(fpcaSecretName, frontProxyCA))
+			createSecret(newTLSSecret(otherFPCASecretName, mustGenerateCA("tcp-fpca-immutable-other")))
 
-			tcp := baseProvidedTCP("tcp-fpca-immutable")
+			tcp := baseProvidedTCP(uniqueName("tcp-fpca-immutable"))
 			tcp.Spec.Security.PKI = kamajiv1alpha1.PKISpec{
 				FrontProxyCA: &kamajiv1alpha1.PKICertificate{
-					SecretRef: corev1.LocalObjectReference{Name: "pregen-fpca-immutable"},
+					SecretRef: corev1.LocalObjectReference{Name: fpcaSecretName},
 				},
 			}
 			createTCP(tcp)
 			StatusMustEqualTo(tcp, kamajiv1alpha1.VersionReady)
 
 			Expect(k8sClient.Get(context.Background(), client.ObjectKeyFromObject(tcp), tcp)).To(Succeed())
-			tcp.Spec.Security.PKI.FrontProxyCA.SecretRef.Name = "pregen-fpca-immutable-other"
+			tcp.Spec.Security.PKI.FrontProxyCA.SecretRef.Name = otherFPCASecretName
 			err := k8sClient.Update(context.Background(), tcp)
 			Expect(err).To(HaveOccurred())
 			Expect(err.Error()).To(Or(
@@ -523,20 +546,22 @@ var _ = Describe("Deploy TenantControlPlane with provided PKI certificates", fun
 		})
 
 		It("should reject setting, unsetting or changing serviceAccount after creation", func() {
-			createSecret(newServiceAccountSecret("pregen-sa-immutable", mustGenerateServiceAccountKey()))
-			createSecret(newServiceAccountSecret("pregen-sa-immutable-other", mustGenerateServiceAccountKey()))
+			saSecretName := uniqueName("pregen-sa-immutable")
+			otherSASecretName := uniqueName("pregen-sa-immutable-other")
+			createSecret(newServiceAccountSecret(saSecretName, mustGenerateServiceAccountKey()))
+			createSecret(newServiceAccountSecret(otherSASecretName, mustGenerateServiceAccountKey()))
 
-			tcp := baseProvidedTCP("tcp-sa-immutable")
+			tcp := baseProvidedTCP(uniqueName("tcp-sa-immutable"))
 			tcp.Spec.Security.PKI = kamajiv1alpha1.PKISpec{
 				ServiceAccount: &kamajiv1alpha1.PKICertificate{
-					SecretRef: corev1.LocalObjectReference{Name: "pregen-sa-immutable"},
+					SecretRef: corev1.LocalObjectReference{Name: saSecretName},
 				},
 			}
 			createTCP(tcp)
 			StatusMustEqualTo(tcp, kamajiv1alpha1.VersionReady)
 
 			Expect(k8sClient.Get(context.Background(), client.ObjectKeyFromObject(tcp), tcp)).To(Succeed())
-			tcp.Spec.Security.PKI.ServiceAccount.SecretRef.Name = "pregen-sa-immutable-other"
+			tcp.Spec.Security.PKI.ServiceAccount.SecretRef.Name = otherSASecretName
 			err := k8sClient.Update(context.Background(), tcp)
 			Expect(err).To(HaveOccurred())
 			Expect(err.Error()).To(Or(
