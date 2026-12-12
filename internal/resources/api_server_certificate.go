@@ -131,62 +131,86 @@ func (r *APIServerCertificate) mutate(ctx context.Context, tenantControlPlane *k
 		}
 
 		isRotationRequested := utilities.IsRotationRequested(r.resource)
+		providedAPIServer := tenantControlPlane.Spec.Security.PKI.APIServer
 
-		if checksum := tenantControlPlane.Status.Certificates.APIServer.Checksum; !isRotationRequested && (len(checksum) > 0 && checksum == utilities.GetObjectChecksum(r.resource) || len(r.resource.UID) > 0) {
-			isCAValid, err := crypto.VerifyCertificate(r.resource.Data[kubeadmconstants.APIServerCertName], secretCA.Data[kubeadmconstants.CACertName], x509.ExtKeyUsageServerAuth)
+		if providedAPIServer == nil {
+			if checksum := tenantControlPlane.Status.Certificates.APIServer.Checksum; !isRotationRequested && (len(checksum) > 0 && checksum == utilities.GetObjectChecksum(r.resource) || len(r.resource.UID) > 0) {
+				isCAValid, err := crypto.VerifyCertificate(r.resource.Data[kubeadmconstants.APIServerCertName], secretCA.Data[kubeadmconstants.CACertName], x509.ExtKeyUsageServerAuth)
+				if err != nil {
+					logger.Info(fmt.Sprintf("certificate-authority verify failed: %s", err.Error()))
+				}
+
+				isCertValid, err := crypto.CheckCertificateAndPrivateKeyPairValidity(
+					r.resource.Data[kubeadmconstants.APIServerCertName],
+					r.resource.Data[kubeadmconstants.APIServerKeyName],
+					r.CertExpirationThreshold,
+				)
+				if err != nil {
+					logger.Info(fmt.Sprintf("%s certificate-private_key pair is not valid: %s", kubeadmconstants.APIServerCertAndKeyBaseName, err.Error()))
+				}
+
+				commonNames := config.InitConfiguration.APIServer.CertSANs
+
+				addr, _, aErr := tenantControlPlane.AssignedControlPlaneAddress()
+				if aErr == nil {
+					commonNames = append(commonNames, addr)
+				}
+
+				dnsNamesMatches, dnsErr := crypto.CheckCertificateNamesAndIPs(r.resource.Data[kubeadmconstants.APIServerCertName], commonNames)
+				if dnsErr != nil {
+					logger.Info(fmt.Sprintf("%s SAN check returned an error: %s", kubeadmconstants.APIServerCertAndKeyBaseName, dnsErr.Error()))
+				}
+
+				if isCAValid && isCertValid && dnsNamesMatches {
+					return nil
+				}
+			}
+		}
+
+		if providedAPIServer != nil {
+			logger.Info("Using provided API Server certificate")
+			if err := r.useProvidedAPIServerCertificate(ctx, tenantControlPlane, providedAPIServer); err != nil {
+				logger.Error(err, "cannot use provided API Server certificate")
+
+				return err
+			}
+		} else {
+			logger.Info("Generating new API Server certificate")
+
+			ca := kubeadm.CertificatePrivateKeyPair{
+				Name:        kubeadmconstants.CACertAndKeyBaseName,
+				Certificate: secretCA.Data[kubeadmconstants.CACertName],
+				PrivateKey:  secretCA.Data[kubeadmconstants.CAKeyName],
+			}
+			certificateKeyPair, err := kubeadm.GenerateCertificatePrivateKeyPair(kubeadmconstants.APIServerCertAndKeyBaseName, config, ca)
 			if err != nil {
-				logger.Info(fmt.Sprintf("certificate-authority verify failed: %s", err.Error()))
+				logger.Error(err, "cannot generate certificate and private key")
+
+				return err
 			}
 
-			isCertValid, err := crypto.CheckCertificateAndPrivateKeyPairValidity(
-				r.resource.Data[kubeadmconstants.APIServerCertName],
-				r.resource.Data[kubeadmconstants.APIServerKeyName],
-				r.CertExpirationThreshold,
-			)
-			if err != nil {
-				logger.Info(fmt.Sprintf("%s certificate-private_key pair is not valid: %s", kubeadmconstants.APIServerCertAndKeyBaseName, err.Error()))
+			r.resource.Data = map[string][]byte{
+				kubeadmconstants.APIServerCertName: certificateKeyPair.Certificate,
+				kubeadmconstants.APIServerKeyName:  certificateKeyPair.PrivateKey,
 			}
-
-			commonNames := config.InitConfiguration.APIServer.CertSANs
-
-			addr, _, aErr := tenantControlPlane.AssignedControlPlaneAddress()
-			if aErr == nil {
-				commonNames = append(commonNames, addr)
-			}
-
-			dnsNamesMatches, dnsErr := crypto.CheckCertificateNamesAndIPs(r.resource.Data[kubeadmconstants.APIServerCertName], commonNames)
-			if dnsErr != nil {
-				logger.Info(fmt.Sprintf("%s SAN check returned an error: %s", kubeadmconstants.APIServerCertAndKeyBaseName, dnsErr.Error()))
-			}
-
-			if isCAValid && isCertValid && dnsNamesMatches {
-				return nil
-			}
-		}
-
-		ca := kubeadm.CertificatePrivateKeyPair{
-			Name:        kubeadmconstants.CACertAndKeyBaseName,
-			Certificate: secretCA.Data[kubeadmconstants.CACertName],
-			PrivateKey:  secretCA.Data[kubeadmconstants.CAKeyName],
-		}
-		certificateKeyPair, err := kubeadm.GenerateCertificatePrivateKeyPair(kubeadmconstants.APIServerCertAndKeyBaseName, config, ca)
-		if err != nil {
-			logger.Error(err, "cannot generate certificate and private key")
-
-			return err
-		}
-
-		if isRotationRequested {
-			utilities.SetLastRotationTimestamp(r.resource)
-		}
-
-		r.resource.Data = map[string][]byte{
-			kubeadmconstants.APIServerCertName: certificateKeyPair.Certificate,
-			kubeadmconstants.APIServerKeyName:  certificateKeyPair.PrivateKey,
 		}
 
 		utilities.SetObjectChecksum(r.resource, r.resource.Data)
 
 		return nil
 	}
+}
+
+func (r *APIServerCertificate) useProvidedAPIServerCertificate(ctx context.Context, tenantControlPlane *kamajiv1alpha1.TenantControlPlane, certRef *kamajiv1alpha1.PKICertificate) error {
+	certData, privKeyData, err := loadPKICertificateAndKey(ctx, r.Client, tenantControlPlane.GetNamespace(), certRef)
+	if err != nil {
+		return err
+	}
+
+	r.resource.Data = map[string][]byte{
+		kubeadmconstants.APIServerCertName: certData,
+		kubeadmconstants.APIServerKeyName:  privKeyData,
+	}
+
+	return nil
 }

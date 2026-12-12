@@ -99,6 +99,15 @@ func (r *CACertificate) mutate(ctx context.Context, tenantControlPlane *kamajiv1
 		logger := log.FromContext(ctx, "resource", r.GetName())
 
 		isRotationRequested := utilities.IsRotationRequested(r.resource)
+		providedCA := tenantControlPlane.Spec.Security.PKI.CA
+
+		// Provided certificates are always re-read from the source Secret so cert-manager
+		// renewals (and other in-place updates) sync without waiting for near-expiry.
+		// When the managed Secret already matches the source, skip mutation and do not
+		// mark CertificateAuthorityRotating — otherwise every reconcile flaps Ready.
+		if providedCA != nil {
+			return r.mutateProvidedCA(ctx, tenantControlPlane, providedCA, isRotationRequested)
+		}
 
 		if checksum := tenantControlPlane.Status.Certificates.CA.Checksum; !isRotationRequested && (len(checksum) > 0 && checksum == utilities.GetObjectChecksum(r.resource) || len(r.resource.UID) > 0) {
 			isValid, err := crypto.CheckCertificateAndPrivateKeyPairValidity(
@@ -129,6 +138,8 @@ func (r *CACertificate) mutate(ctx context.Context, tenantControlPlane *kamajiv1
 			r.isRotatingCA = true
 		}
 
+		logger.Info("Generating new CA certificate")
+
 		config, err := getStoredKubeadmConfiguration(ctx, r.Client, r.TmpDirectory, tenantControlPlane)
 		if err != nil {
 			logger.Error(err, "cannot retrieve kubeadm configuration")
@@ -153,10 +164,64 @@ func (r *CACertificate) mutate(ctx context.Context, tenantControlPlane *kamajiv1
 			corev1.TLSPrivateKeyKey: ca.PrivateKey,
 		}
 
-		r.resource.SetLabels(utilities.MergeMaps(r.resource.GetLabels(), utilities.KamajiLabels(tenantControlPlane.GetName(), r.GetName())))
+		r.resource.SetLabels(utilities.KamajiLabels(tenantControlPlane.GetName(), r.GetName()))
 
 		utilities.SetObjectChecksum(r.resource, r.resource.Data)
 
 		return ctrl.SetControllerReference(tenantControlPlane, r.resource, r.Client.Scheme())
 	}
+}
+
+func (r *CACertificate) mutateProvidedCA(
+	ctx context.Context,
+	tenantControlPlane *kamajiv1alpha1.TenantControlPlane,
+	certRef *kamajiv1alpha1.PKICertificate,
+	isRotationRequested bool,
+) error {
+	logger := log.FromContext(ctx, "resource", r.GetName())
+
+	certData, privKeyData, err := loadPKICertificateAndKey(ctx, r.Client, tenantControlPlane.GetNamespace(), certRef)
+	if err != nil {
+		logger.Error(err, "cannot use provided CA certificate")
+
+		return err
+	}
+
+	materialChanged := isRotationRequested ||
+		!bytes.Equal(r.resource.Data[kubeadmconstants.CACertName], certData) ||
+		!bytes.Equal(r.resource.Data[kubeadmconstants.CAKeyName], privKeyData) ||
+		!bytes.Equal(r.resource.Data[corev1.TLSCertKey], certData) ||
+		!bytes.Equal(r.resource.Data[corev1.TLSPrivateKeyKey], privKeyData)
+
+	checksum := tenantControlPlane.Status.Certificates.CA.Checksum
+	checksumOK := len(checksum) > 0 && checksum == utilities.GetObjectChecksum(r.resource)
+	secretNameOK := tenantControlPlane.Status.Certificates.CA.SecretName == r.resource.GetName()
+
+	if !materialChanged && checksumOK && secretNameOK && len(r.resource.UID) > 0 {
+		return ctrl.SetControllerReference(tenantControlPlane, r.resource, r.Client.Scheme())
+	}
+
+	logger.Info("Using provided CA certificate")
+
+	if isRotationRequested {
+		utilities.SetLastRotationTimestamp(r.resource)
+	}
+
+	if materialChanged &&
+		tenantControlPlane.Status.Kubernetes.Version.Status != nil &&
+		*tenantControlPlane.Status.Kubernetes.Version.Status != kamajiv1alpha1.VersionProvisioning {
+		r.isRotatingCA = true
+	}
+
+	r.resource.Data = map[string][]byte{
+		kubeadmconstants.CACertName: certData,
+		kubeadmconstants.CAKeyName:  privKeyData,
+		corev1.TLSCertKey:           certData,
+		corev1.TLSPrivateKeyKey:     privKeyData,
+	}
+
+	r.resource.SetLabels(utilities.KamajiLabels(tenantControlPlane.GetName(), r.GetName()))
+	utilities.SetObjectChecksum(r.resource, r.resource.Data)
+
+	return ctrl.SetControllerReference(tenantControlPlane, r.resource, r.Client.Scheme())
 }

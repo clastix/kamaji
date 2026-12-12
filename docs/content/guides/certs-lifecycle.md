@@ -137,4 +137,25 @@ k8s-133   v1.33.0   Ready                          172.18.255.200:6443      k8s-
 This operation is intended to be performed manually since a new Certificate Authority requires the restart of all the components,
 as well as of the nodes: in such a case, you will need to distribute the new Certificate Authority and the new nodes certificates.
 
-Given the sensibility of such operation, the `Secret` controller will not check the _CA_, which is offering validity of 10 years as `kubeadm` default values. 
+Given the sensibility of such operation, the `Secret` controller will not check the _CA_, which is offering validity of 10 years as `kubeadm` default values.
+
+## Provided certificates renewal (`spec.security.pki`)
+
+When `spec.security.pki` references external certificates from a Secret (managed by an external PKI such as cert-manager), Kamaji copies that Secret's data into the managed target certificate Secret rather than generating a new pair.
+
+Kamaji watches the referenced Secrets. When the source Secret's certificate material changes in place (for example by cert-manager renewal), Kamaji re-reads it, updates the target Secret, and rolls the Tenant Control Plane. A source Secret update that does not change `tls.crt` / `tls.key` is a no-op: Kamaji does not mark the TenantControlPlane as `CertificateAuthorityRotating` and does not bump certificate `lastUpdate` timestamps.
+
+You can also force a re-read with the `certs.kamaji.clastix.io/rotate` annotation on the **managed** target Secret:
+
+```
+$: kubectl annotate secret <tcp-name>-ca certs.kamaji.clastix.io/rotate=""
+secret/<tcp-name>-ca annotated
+```
+
+For other provided certificates, use the corresponding target Secret names: `<tcp-name>-api-server-certificate`, `<tcp-name>-api-server-kubelet-client-certificate`, `<tcp-name>-front-proxy-ca-certificate`, `<tcp-name>-front-proxy-client-certificate`, or `<tcp-name>-sa-certificate`.
+
+Automatic near-expiry rotation via the `CertificateLifecycle` controller also applies to provided certificates: if `--certificate-expiration-deadline` is configured (default: 1 day before expiry), the controller will trigger rotation when the cert in the target Secret approaches expiration. For provided certificates that still means re-reading the source Secret; renew the source before the deadline, or near-expiry only re-copies the same material.
+
+Note: If the provided certificate is a Certificate Authority, the same node-level redistribution caveats documented in the "Certificate Authority rotation" section above apply.
+
+See also the [provided certificates guide](pregenerated-certificates.md).

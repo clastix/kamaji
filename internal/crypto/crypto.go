@@ -170,6 +170,26 @@ func ParsePublicKeyBytes(content []byte) (*rsa.PublicKey, error) {
 	return rsaPublicKey, nil
 }
 
+// PublicKeyPEMFromPrivateKeyPEM derives an RSA public key PEM from a private key PEM.
+func PublicKeyPEMFromPrivateKeyPEM(privateKey []byte) ([]byte, error) {
+	signer, err := ParsePrivateKeyBytes(privateKey)
+	if err != nil {
+		return nil, err
+	}
+
+	rsaPrivateKey, ok := signer.(*rsa.PrivateKey)
+	if !ok {
+		return nil, fmt.Errorf("expected *rsa.PrivateKey, got %T", signer)
+	}
+
+	pubDER, err := x509.MarshalPKIXPublicKey(&rsaPrivateKey.PublicKey)
+	if err != nil {
+		return nil, err
+	}
+
+	return pem.EncodeToMemory(&pem.Block{Type: "PUBLIC KEY", Bytes: pubDER}), nil
+}
+
 // IsValidCertificateKeyPairBytes checks if the certificate matches the private key bounded to it.
 func IsValidCertificateKeyPairBytes(certificateBytes, privateKeyBytes []byte, expirationThreshold time.Duration) (bool, error) {
 	crt, err := ParseCertificateBytes(certificateBytes)

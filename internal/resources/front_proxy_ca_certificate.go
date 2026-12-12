@@ -92,41 +92,55 @@ func (r *FrontProxyCACertificate) mutate(ctx context.Context, tenantControlPlane
 		logger := log.FromContext(ctx, "resource", r.GetName())
 
 		isRotationRequested := utilities.IsRotationRequested(r.resource)
+		providedFrontProxyCA := tenantControlPlane.Spec.Security.PKI.FrontProxyCA
 
-		if checksum := tenantControlPlane.Status.Certificates.FrontProxyCA.Checksum; !isRotationRequested && (len(checksum) > 0 && checksum == utilities.GetObjectChecksum(r.resource) || len(r.resource.UID) > 0) {
-			isValid, err := crypto.CheckCertificateAndPrivateKeyPairValidity(
-				r.resource.Data[kubeadmconstants.FrontProxyCACertName],
-				r.resource.Data[kubeadmconstants.FrontProxyCAKeyName],
-				r.CertExpirationThreshold,
-			)
+		if providedFrontProxyCA == nil {
+			if checksum := tenantControlPlane.Status.Certificates.FrontProxyCA.Checksum; !isRotationRequested && (len(checksum) > 0 && checksum == utilities.GetObjectChecksum(r.resource) || len(r.resource.UID) > 0) {
+				isValid, err := crypto.CheckCertificateAndPrivateKeyPairValidity(
+					r.resource.Data[kubeadmconstants.FrontProxyCACertName],
+					r.resource.Data[kubeadmconstants.FrontProxyCAKeyName],
+					r.CertExpirationThreshold,
+				)
+				if err != nil {
+					logger.Info(fmt.Sprintf("%s certificate-private_key pair is not valid: %s", kubeadmconstants.FrontProxyCACertAndKeyBaseName, err.Error()))
+				}
+				if isValid {
+					return ctrl.SetControllerReference(tenantControlPlane, r.resource, r.Client.Scheme())
+				}
+			}
+		}
+
+		if providedFrontProxyCA != nil {
+			logger.Info("Using provided FrontProxy CA certificate")
+			if err := r.useProvidedFrontProxyCACertificate(ctx, tenantControlPlane, providedFrontProxyCA); err != nil {
+				logger.Error(err, "cannot use provided FrontProxy CA certificate")
+
+				return err
+			}
+		} else {
+			logger.Info("Generating new FrontProxy CA certificate")
+
+			config, err := getStoredKubeadmConfiguration(ctx, r.Client, r.TmpDirectory, tenantControlPlane)
 			if err != nil {
-				logger.Info(fmt.Sprintf("%s certificate-private_key pair is not valid: %s", kubeadmconstants.FrontProxyCACertAndKeyBaseName, err.Error()))
+				logger.Error(err, "cannot retrieve kubeadm configuration")
+
+				return err
 			}
-			if isValid {
-				return ctrl.SetControllerReference(tenantControlPlane, r.resource, r.Client.Scheme())
+
+			ca, err := kubeadm.GenerateCACertificatePrivateKeyPair(kubeadmconstants.FrontProxyCACertAndKeyBaseName, config)
+			if err != nil {
+				logger.Error(err, "cannot generate certificate and private key")
+
+				return err
+			}
+
+			r.resource.Data = map[string][]byte{
+				kubeadmconstants.FrontProxyCACertName: ca.Certificate,
+				kubeadmconstants.FrontProxyCAKeyName:  ca.PrivateKey,
 			}
 		}
 
-		config, err := getStoredKubeadmConfiguration(ctx, r.Client, r.TmpDirectory, tenantControlPlane)
-		if err != nil {
-			logger.Error(err, "cannot retrieve kubeadm configuration")
-
-			return err
-		}
-
-		ca, err := kubeadm.GenerateCACertificatePrivateKeyPair(kubeadmconstants.FrontProxyCACertAndKeyBaseName, config)
-		if err != nil {
-			logger.Error(err, "cannot generate certificate and private key")
-
-			return err
-		}
-
-		r.resource.Data = map[string][]byte{
-			kubeadmconstants.FrontProxyCACertName: ca.Certificate,
-			kubeadmconstants.FrontProxyCAKeyName:  ca.PrivateKey,
-		}
-
-		r.resource.SetLabels(utilities.MergeMaps(r.resource.GetLabels(), utilities.KamajiLabels(tenantControlPlane.GetName(), r.GetName())))
+		r.resource.SetLabels(utilities.KamajiLabels(tenantControlPlane.GetName(), r.GetName()))
 
 		if isRotationRequested {
 			utilities.SetLastRotationTimestamp(r.resource)
@@ -136,4 +150,20 @@ func (r *FrontProxyCACertificate) mutate(ctx context.Context, tenantControlPlane
 
 		return ctrl.SetControllerReference(tenantControlPlane, r.resource, r.Client.Scheme())
 	}
+}
+
+func (r *FrontProxyCACertificate) useProvidedFrontProxyCACertificate(ctx context.Context, tenantControlPlane *kamajiv1alpha1.TenantControlPlane, certRef *kamajiv1alpha1.PKICertificate) error {
+	certData, privKeyData, err := loadPKICertificateAndKey(ctx, r.Client, tenantControlPlane.GetNamespace(), certRef)
+	if err != nil {
+		return err
+	}
+
+	r.resource.Data = map[string][]byte{
+		kubeadmconstants.FrontProxyCACertName: certData,
+		kubeadmconstants.FrontProxyCAKeyName:  privKeyData,
+		corev1.TLSCertKey:                     certData,
+		corev1.TLSPrivateKeyKey:               privKeyData,
+	}
+
+	return nil
 }
