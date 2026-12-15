@@ -209,6 +209,18 @@ func deepCopySlice[T any, PT deepCopyInto[T]](items []T) []T {
 	return copied
 }
 
+// extraEnvVars returns the user-provided environment variables of a Control Plane component,
+// deep-copied to avoid mutating the TenantControlPlane spec: a nil ExtraEnvVars (or a nil
+// component entry) resets the container env, keeping the builder idempotent.
+func extraEnvVars(tcp kamajiv1alpha1.TenantControlPlane, selector func(*kamajiv1alpha1.ControlPlaneExtraEnvVars) []corev1.EnvVar) []corev1.EnvVar {
+	extra := tcp.Spec.ControlPlane.Deployment.ExtraEnvVars
+	if extra == nil {
+		return nil
+	}
+
+	return deepCopySlice(selector(extra))
+}
+
 // setInitContainers allows adding extra init containers from the user-space:
 // this function must be called priorit the setContainers to ensure the idempotency of podSpec building.
 func (d Deployment) setInitContainers(podSpec *corev1.PodSpec, tcp kamajiv1alpha1.TenantControlPlane) {
@@ -521,6 +533,10 @@ func (d Deployment) buildScheduler(podSpec *corev1.PodSpec, tenantControlPlane k
 	default:
 		podSpec.Containers[index].Resources = corev1.ResourceRequirements{}
 	}
+
+	podSpec.Containers[index].Env = extraEnvVars(tenantControlPlane, func(extra *kamajiv1alpha1.ControlPlaneExtraEnvVars) []corev1.EnvVar {
+		return extra.Scheduler
+	})
 	// Volume mounts
 	var extraVolumeMounts []corev1.VolumeMount
 
@@ -610,6 +626,10 @@ func (d Deployment) buildControllerManager(podSpec *corev1.PodSpec, tenantContro
 	default:
 		podSpec.Containers[index].Resources = corev1.ResourceRequirements{}
 	}
+
+	podSpec.Containers[index].Env = extraEnvVars(tenantControlPlane, func(extra *kamajiv1alpha1.ControlPlaneExtraEnvVars) []corev1.EnvVar {
+		return extra.ControllerManager
+	})
 	// Volume mounts
 	var extraVolumeMounts []corev1.VolumeMount
 
@@ -756,6 +776,10 @@ func (d Deployment) buildKubeAPIServer(podSpec *corev1.PodSpec, tenantControlPla
 	default:
 		podSpec.Containers[index].Resources = corev1.ResourceRequirements{}
 	}
+
+	podSpec.Containers[index].Env = extraEnvVars(tenantControlPlane, func(extra *kamajiv1alpha1.ControlPlaneExtraEnvVars) []corev1.EnvVar {
+		return extra.APIServer
+	})
 }
 
 func (d Deployment) buildKubeAPIServerCommand(tenantControlPlane kamajiv1alpha1.TenantControlPlane, address string, current []string) []string {

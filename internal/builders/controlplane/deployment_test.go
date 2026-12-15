@@ -471,6 +471,94 @@ var _ = Describe("Controlplane Deployment", func() {
 		})
 	})
 
+	Describe("control plane extra env vars", func() {
+		containerByName := func(spec *corev1.PodSpec, name string) corev1.Container {
+			for _, c := range spec.Containers {
+				if c.Name == name {
+					return c
+				}
+			}
+			Fail("container not found: " + name)
+
+			return corev1.Container{}
+		}
+
+		buildAll := func(podSpec *corev1.PodSpec, tcp kamajiv1alpha1.TenantControlPlane) {
+			d.buildKubeAPIServer(podSpec, tcp, "")
+			d.buildControllerManager(podSpec, tcp)
+			d.buildScheduler(podSpec, tcp)
+		}
+
+		memoryLimit := corev1.EnvVar{
+			Name: "GOMEMLIMIT",
+			ValueFrom: &corev1.EnvVarSource{
+				ResourceFieldRef: &corev1.ResourceFieldSelector{
+					ContainerName: "kube-apiserver",
+					Resource:      "limits.memory",
+				},
+			},
+		}
+
+		It("sets no env vars by default", func() {
+			podSpec := &corev1.PodSpec{}
+			buildAll(podSpec, kamajiv1alpha1.TenantControlPlane{})
+
+			for _, name := range []string{"kube-apiserver", "kube-controller-manager", "kube-scheduler"} {
+				Expect(containerByName(podSpec, name).Env).To(BeEmpty())
+			}
+		})
+
+		It("sets the env vars of each component, including valueFrom", func() {
+			tcp := kamajiv1alpha1.TenantControlPlane{}
+			tcp.Spec.ControlPlane.Deployment.ExtraEnvVars = &kamajiv1alpha1.ControlPlaneExtraEnvVars{
+				APIServer:         []corev1.EnvVar{memoryLimit},
+				ControllerManager: []corev1.EnvVar{{Name: "GOGC", Value: "50"}},
+			}
+
+			podSpec := &corev1.PodSpec{}
+			buildAll(podSpec, tcp)
+
+			Expect(containerByName(podSpec, "kube-apiserver").Env).To(Equal([]corev1.EnvVar{memoryLimit}))
+			Expect(containerByName(podSpec, "kube-controller-manager").Env).To(Equal([]corev1.EnvVar{{Name: "GOGC", Value: "50"}}))
+			Expect(containerByName(podSpec, "kube-scheduler").Env).To(BeEmpty())
+		})
+
+		It("removes the env vars once dropped from the spec", func() {
+			tcp := kamajiv1alpha1.TenantControlPlane{}
+			tcp.Spec.ControlPlane.Deployment.ExtraEnvVars = &kamajiv1alpha1.ControlPlaneExtraEnvVars{
+				APIServer: []corev1.EnvVar{{Name: "GOMEMLIMIT", Value: "3600MiB"}},
+				Scheduler: []corev1.EnvVar{{Name: "GOGC", Value: "50"}},
+			}
+
+			podSpec := &corev1.PodSpec{}
+			buildAll(podSpec, tcp)
+
+			tcp.Spec.ControlPlane.Deployment.ExtraEnvVars.Scheduler = nil
+			buildAll(podSpec, tcp)
+			Expect(containerByName(podSpec, "kube-apiserver").Env).To(HaveLen(1))
+			Expect(containerByName(podSpec, "kube-scheduler").Env).To(BeEmpty())
+
+			tcp.Spec.ControlPlane.Deployment.ExtraEnvVars = nil
+			buildAll(podSpec, tcp)
+			Expect(containerByName(podSpec, "kube-apiserver").Env).To(BeEmpty())
+		})
+
+		It("does not share the env vars with the TenantControlPlane spec", func() {
+			tcp := kamajiv1alpha1.TenantControlPlane{}
+			tcp.Spec.ControlPlane.Deployment.ExtraEnvVars = &kamajiv1alpha1.ControlPlaneExtraEnvVars{
+				APIServer: []corev1.EnvVar{memoryLimit},
+			}
+
+			podSpec := &corev1.PodSpec{}
+			buildAll(podSpec, tcp)
+
+			_, index := utilities.HasNamedContainer(podSpec.Containers, "kube-apiserver")
+			podSpec.Containers[index].Env[0].ValueFrom.ResourceFieldRef.ContainerName = "mutated"
+
+			Expect(tcp.Spec.ControlPlane.Deployment.ExtraEnvVars.APIServer[0].ValueFrom.ResourceFieldRef.ContainerName).To(Equal("kube-apiserver"))
+		})
+	})
+
 	Describe("ServiceAccount", func() {
 		It("should default to 'default' SA with nil automount", func() {
 			podSpec := &corev1.PodSpec{}
