@@ -142,6 +142,7 @@ Join us to ask questions, share feedback, discuss feature requests and the roadm
 - 📅 **Calendar**: subscribe to the [Kamaji Virtual Office Hours calendar](https://calendar.google.com/calendar?cid=Y19jYjY5MzQxMjA3ZGY0OTI4ODBhMGY1ZTk3NjE2MTA4ZjQxZmEzOTMzMjNiN2NkZWQxODk3OTc1MzNiZmE0MmJlQGdyb3VwLmNhbGVuZGFyLmdvb2dsZS5jb20) to see upcoming sessions in your time zone
 - 📹 **Meeting link**: join on [Google Meet](https://meet.google.com/hoc-yvcj-ssp)
 - 📝 **Meeting notes**: agenda and notes from past sessions are in the [meeting notes document](https://docs.google.com/document/d/1QZvHJmDooEgQEq4hZTBRCqivlKbMJ0y7TgqI6gsUaRk/edit)
+- 🎥 **Meeting recordings**: available on YouTube on [CLASTIX channel](https://www.youtube.com/playlist?list=PLZfpYLDLOqns)
 
 Can't make it? Reach out anytime in the [#kamaji](https://kubernetes.slack.com/archives/C03GLTTMWNN) channel on the Kubernetes Slack.
 
