@@ -329,6 +329,9 @@ func NewCmd(scheme *runtime.Scheme) *cobra.Command {
 					handlers.TenantControlPlaneGatewayValidation{
 						GatewayAPIEnabled: enableGatewayAPI,
 					},
+					handlers.TenantControlPlanePKI{
+						Client: mgr.GetClient(),
+					},
 				},
 				routes.TenantControlPlaneTelemetry{}: {
 					handlers.TenantControlPlaneTelemetry{

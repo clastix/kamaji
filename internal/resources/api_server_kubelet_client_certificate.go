@@ -118,57 +118,81 @@ func (r *APIServerKubeletClientCertificate) mutate(ctx context.Context, tenantCo
 		}
 
 		isRotationRequested := utilities.IsRotationRequested(r.resource)
+		providedKubeletClient := tenantControlPlane.Spec.Security.PKI.KubeletClient
 
-		if checksum := tenantControlPlane.Status.Certificates.APIServerKubeletClient.Checksum; !isRotationRequested && (len(checksum) > 0 && checksum == utilities.GetObjectChecksum(r.resource) || len(r.resource.UID) > 0) {
-			isCAValid, err := crypto.VerifyCertificate(r.resource.Data[kubeadmconstants.APIServerKubeletClientCertName], secretCA.Data[kubeadmconstants.CACertName], x509.ExtKeyUsageClientAuth)
+		if providedKubeletClient == nil {
+			if checksum := tenantControlPlane.Status.Certificates.APIServerKubeletClient.Checksum; !isRotationRequested && (len(checksum) > 0 && checksum == utilities.GetObjectChecksum(r.resource) || len(r.resource.UID) > 0) {
+				isCAValid, err := crypto.VerifyCertificate(r.resource.Data[kubeadmconstants.APIServerKubeletClientCertName], secretCA.Data[kubeadmconstants.CACertName], x509.ExtKeyUsageClientAuth)
+				if err != nil {
+					logger.Info(fmt.Sprintf("certificate-authority verify failed: %s", err.Error()))
+				}
+
+				isValid, err := crypto.CheckCertificateAndPrivateKeyPairValidity(
+					r.resource.Data[kubeadmconstants.APIServerKubeletClientCertName],
+					r.resource.Data[kubeadmconstants.APIServerKubeletClientKeyName],
+					r.CertExpirationThreshold,
+				)
+				if err != nil {
+					logger.Info(fmt.Sprintf("%s certificate-private_key pair is not valid: %s", kubeadmconstants.APIServerKubeletClientCertAndKeyBaseName, err.Error()))
+				}
+
+				if isValid && isCAValid {
+					return nil
+				}
+			}
+		}
+
+		if providedKubeletClient != nil {
+			logger.Info("Using provided Kubelet Client certificate")
+			if err := r.useProvidedKubeletClientCertificate(ctx, tenantControlPlane, providedKubeletClient); err != nil {
+				logger.Error(err, "cannot use provided Kubelet Client certificate")
+
+				return err
+			}
+		} else {
+			logger.Info("Generating new Kubelet Client certificate")
+
+			config, err := getStoredKubeadmConfiguration(ctx, r.Client, r.TmpDirectory, tenantControlPlane)
 			if err != nil {
-				logger.Info(fmt.Sprintf("certificate-authority verify failed: %s", err.Error()))
+				logger.Error(err, "cannot retrieve kubeadm configuration")
+
+				return err
 			}
 
-			isValid, err := crypto.CheckCertificateAndPrivateKeyPairValidity(
-				r.resource.Data[kubeadmconstants.APIServerKubeletClientCertName],
-				r.resource.Data[kubeadmconstants.APIServerKubeletClientKeyName],
-				r.CertExpirationThreshold,
-			)
+			ca := kubeadm.CertificatePrivateKeyPair{
+				Name:        kubeadmconstants.CACertAndKeyBaseName,
+				Certificate: secretCA.Data[kubeadmconstants.CACertName],
+				PrivateKey:  secretCA.Data[kubeadmconstants.CAKeyName],
+			}
+			certificateKeyPair, err := kubeadm.GenerateCertificatePrivateKeyPair(kubeadmconstants.APIServerKubeletClientCertAndKeyBaseName, config, ca)
 			if err != nil {
-				logger.Info(fmt.Sprintf("%s certificate-private_key pair is not valid: %s", kubeadmconstants.APIServerKubeletClientCertAndKeyBaseName, err.Error()))
+				logger.Error(err, "cannot generate certificate and private key")
+
+				return err
 			}
 
-			if isValid && isCAValid {
-				return nil
+			r.resource.Data = map[string][]byte{
+				kubeadmconstants.APIServerKubeletClientCertName: certificateKeyPair.Certificate,
+				kubeadmconstants.APIServerKubeletClientKeyName:  certificateKeyPair.PrivateKey,
 			}
-		}
-
-		config, err := getStoredKubeadmConfiguration(ctx, r.Client, r.TmpDirectory, tenantControlPlane)
-		if err != nil {
-			logger.Error(err, "cannot retrieve kubeadm configuration")
-
-			return err
-		}
-
-		ca := kubeadm.CertificatePrivateKeyPair{
-			Name:        kubeadmconstants.CACertAndKeyBaseName,
-			Certificate: secretCA.Data[kubeadmconstants.CACertName],
-			PrivateKey:  secretCA.Data[kubeadmconstants.CAKeyName],
-		}
-		certificateKeyPair, err := kubeadm.GenerateCertificatePrivateKeyPair(kubeadmconstants.APIServerKubeletClientCertAndKeyBaseName, config, ca)
-		if err != nil {
-			logger.Error(err, "cannot generate certificate and private key")
-
-			return err
-		}
-
-		if isRotationRequested {
-			utilities.SetLastRotationTimestamp(r.resource)
-		}
-
-		r.resource.Data = map[string][]byte{
-			kubeadmconstants.APIServerKubeletClientCertName: certificateKeyPair.Certificate,
-			kubeadmconstants.APIServerKubeletClientKeyName:  certificateKeyPair.PrivateKey,
 		}
 
 		utilities.SetObjectChecksum(r.resource, r.resource.Data)
 
 		return nil
 	}
+}
+
+func (r *APIServerKubeletClientCertificate) useProvidedKubeletClientCertificate(ctx context.Context, tenantControlPlane *kamajiv1alpha1.TenantControlPlane, certRef *kamajiv1alpha1.PKICertificate) error {
+	certData, privKeyData, err := loadPKICertificateAndKey(ctx, r.Client, tenantControlPlane.GetNamespace(), certRef)
+	if err != nil {
+		return err
+	}
+
+	r.resource.Data = map[string][]byte{
+		kubeadmconstants.APIServerKubeletClientCertName: certData,
+		kubeadmconstants.APIServerKubeletClientKeyName:  privKeyData,
+	}
+
+	return nil
 }

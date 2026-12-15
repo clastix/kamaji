@@ -325,6 +325,35 @@ func (r *TenantControlPlaneReconciler) SetupWithManager(ctx context.Context, mgr
 		Owns(&appsv1.Deployment{}).
 		Owns(&corev1.Service{}).
 		Owns(&networkingv1.Ingress{}).
+		Watches(&corev1.Secret{}, handler.EnqueueRequestsFromMapFunc(func(ctx context.Context, object client.Object) []reconcile.Request {
+			// Reconcile TenantControlPlanes that reference this Secret via spec.security.pki
+			// so cert-manager (and other) in-place renewals sync into the managed Secrets.
+			var tcpList kamajiv1alpha1.TenantControlPlaneList
+			if err := r.Client.List(ctx, &tcpList, client.InNamespace(object.GetNamespace())); err != nil {
+				return nil
+			}
+
+			requests := make([]reconcile.Request, 0)
+			for i := range tcpList.Items {
+				tcp := &tcpList.Items[i]
+				for _, name := range tcp.Spec.Security.PKI.SecretNames() {
+					if name != object.GetName() {
+						continue
+					}
+
+					requests = append(requests, reconcile.Request{
+						NamespacedName: k8stypes.NamespacedName{
+							Namespace: tcp.GetNamespace(),
+							Name:      tcp.GetName(),
+						},
+					})
+
+					break
+				}
+			}
+
+			return requests
+		})).
 		Watches(&batchv1.Job{}, handler.EnqueueRequestsFromMapFunc(func(_ context.Context, object client.Object) []reconcile.Request {
 			labels := object.GetLabels()
 

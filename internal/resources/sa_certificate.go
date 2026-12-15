@@ -92,37 +92,51 @@ func (r *SACertificate) mutate(ctx context.Context, tenantControlPlane *kamajiv1
 		logger := log.FromContext(ctx, "resource", r.GetName())
 
 		isRotationRequested := utilities.IsRotationRequested(r.resource)
+		providedServiceAccount := tenantControlPlane.Spec.Security.PKI.ServiceAccount
 
-		if checksum := tenantControlPlane.Status.Certificates.SA.Checksum; !isRotationRequested && (len(checksum) > 0 && checksum == utilities.GetObjectChecksum(r.resource) || len(r.resource.UID) > 0) {
-			isValid, err := crypto.CheckPublicAndPrivateKeyValidity(r.resource.Data[kubeadmconstants.ServiceAccountPublicKeyName], r.resource.Data[kubeadmconstants.ServiceAccountPrivateKeyName])
+		if providedServiceAccount == nil {
+			if checksum := tenantControlPlane.Status.Certificates.SA.Checksum; !isRotationRequested && (len(checksum) > 0 && checksum == utilities.GetObjectChecksum(r.resource) || len(r.resource.UID) > 0) {
+				isValid, err := crypto.CheckPublicAndPrivateKeyValidity(r.resource.Data[kubeadmconstants.ServiceAccountPublicKeyName], r.resource.Data[kubeadmconstants.ServiceAccountPrivateKeyName])
+				if err != nil {
+					logger.Info(fmt.Sprintf("%s public_key-private_key pair is not valid: %s", kubeadmconstants.ServiceAccountKeyBaseName, err.Error()))
+				}
+				if isValid {
+					return ctrl.SetControllerReference(tenantControlPlane, r.resource, r.Client.Scheme())
+				}
+			}
+		}
+
+		if providedServiceAccount != nil {
+			logger.Info("Using provided Service Account key")
+			if err := r.useProvidedSACertificate(ctx, tenantControlPlane, providedServiceAccount); err != nil {
+				logger.Error(err, "cannot use provided Service Account key")
+
+				return err
+			}
+		} else {
+			logger.Info("Generating new Service Account key")
+
+			config, err := getStoredKubeadmConfiguration(ctx, r.Client, r.TmpDirectory, tenantControlPlane)
 			if err != nil {
-				logger.Info(fmt.Sprintf("%s public_key-private_key pair is not valid: %s", kubeadmconstants.ServiceAccountKeyBaseName, err.Error()))
+				logger.Error(err, "cannot retrieve kubadm configuration")
+
+				return err
 			}
-			if isValid {
-				return ctrl.SetControllerReference(tenantControlPlane, r.resource, r.Client.Scheme())
+
+			sa, err := kubeadm.GeneratePublicKeyPrivateKeyPair(kubeadmconstants.ServiceAccountKeyBaseName, config)
+			if err != nil {
+				logger.Error(err, "cannot generate certificate and private key")
+
+				return err
+			}
+
+			r.resource.Data = map[string][]byte{
+				kubeadmconstants.ServiceAccountPublicKeyName:  sa.PublicKey,
+				kubeadmconstants.ServiceAccountPrivateKeyName: sa.PrivateKey,
 			}
 		}
 
-		config, err := getStoredKubeadmConfiguration(ctx, r.Client, r.TmpDirectory, tenantControlPlane)
-		if err != nil {
-			logger.Error(err, "cannot retrieve kubadm configuration")
-
-			return err
-		}
-
-		sa, err := kubeadm.GeneratePublicKeyPrivateKeyPair(kubeadmconstants.ServiceAccountKeyBaseName, config)
-		if err != nil {
-			logger.Error(err, "cannot generate certificate and private key")
-
-			return err
-		}
-
-		r.resource.Data = map[string][]byte{
-			kubeadmconstants.ServiceAccountPublicKeyName:  sa.PublicKey,
-			kubeadmconstants.ServiceAccountPrivateKeyName: sa.PrivateKey,
-		}
-
-		r.resource.SetLabels(utilities.MergeMaps(r.resource.GetLabels(), utilities.KamajiLabels(tenantControlPlane.GetName(), r.GetName())))
+		r.resource.SetLabels(utilities.KamajiLabels(tenantControlPlane.GetName(), r.GetName()))
 
 		if isRotationRequested {
 			utilities.SetLastRotationTimestamp(r.resource)
@@ -132,4 +146,18 @@ func (r *SACertificate) mutate(ctx context.Context, tenantControlPlane *kamajiv1
 
 		return ctrl.SetControllerReference(tenantControlPlane, r.resource, r.Client.Scheme())
 	}
+}
+
+func (r *SACertificate) useProvidedSACertificate(ctx context.Context, tenantControlPlane *kamajiv1alpha1.TenantControlPlane, certRef *kamajiv1alpha1.PKICertificate) error {
+	pubKeyData, privKeyData, err := loadPKIServiceAccountKey(ctx, r.Client, tenantControlPlane.GetNamespace(), certRef)
+	if err != nil {
+		return err
+	}
+
+	r.resource.Data = map[string][]byte{
+		kubeadmconstants.ServiceAccountPublicKeyName:  pubKeyData,
+		kubeadmconstants.ServiceAccountPrivateKeyName: privKeyData,
+	}
+
+	return nil
 }
