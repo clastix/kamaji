@@ -8,8 +8,8 @@ VERSION ?= $(or $(shell git describe --abbrev=0 --tags 2>/dev/null),$(GIT_HEAD_C
 # ENVTEST_K8S_VERSION specifies the Kubernetes version to be used 
 # during testing with the envtest environment. This ensures that 
 # the tests run against the correct API and behavior for the 
-# specific Kubernetes release being targeted (v1.31.0 in this case).
-ENVTEST_K8S_VERSION = 1.31.0
+# specific Kubernetes release being targeted (v1.37.0 in this case).
+ENVTEST_K8S_VERSION = 1.37.0
 
 # ENVTEST_VERSION defines the version of the setup-envtest binary 
 # used to manage and download the Kubernetes binaries (like etcd, 
@@ -142,7 +142,7 @@ $(CONTROLLER_GEN): $(LOCALBIN)
 .PHONY: golangci-lint
 golangci-lint: $(GOLANGCI_LINT) ## Download golangci-lint locally if necessary.
 $(GOLANGCI_LINT): $(LOCALBIN)
-	test -s $(LOCALBIN)/golangci-lint || GOBIN=$(LOCALBIN) CGO_ENABLED=0 go install -ldflags="-s -w" github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.13.2
+	test -s $(LOCALBIN)/golangci-lint || GOBIN=$(LOCALBIN) CGO_ENABLED=0 go install -ldflags="-s -w" github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.16.0
 
 .PHONY: apidocs-gen
 apidocs-gen: $(APIDOCS_GEN)  ## Download crdoc locally if necessary.
