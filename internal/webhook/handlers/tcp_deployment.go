@@ -7,9 +7,9 @@ import (
 	"context"
 	"fmt"
 
-	"github.com/google/go-cmp/cmp"
 	"gomodules.xyz/jsonpatch/v2"
 	appsv1 "k8s.io/api/apps/v1"
+	"k8s.io/apimachinery/pkg/api/equality"
 	k8serrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
@@ -34,29 +34,28 @@ func (t TenantControlPlaneDeployment) OnDelete(runtime.Object) AdmissionResponse
 	return utils.NilOp()
 }
 
-func (t TenantControlPlaneDeployment) shouldTriggerCheck(newTCP, oldTCP kamajiv1alpha1.TenantControlPlane) bool {
-	if newTCP.Spec.ControlPlane.Deployment.AdditionalVolumeMounts == nil &&
-		len(newTCP.Spec.ControlPlane.Deployment.AdditionalInitContainers) == 0 &&
-		len(newTCP.Spec.ControlPlane.Deployment.AdditionalContainers) == 0 &&
-		len(newTCP.Spec.ControlPlane.Deployment.AdditionalVolumes) == 0 {
+func (t TenantControlPlaneDeployment) shouldTriggerCheck(newTCP, oldTCP *kamajiv1alpha1.TenantControlPlane) bool {
+	newDeployment, oldDeployment := &newTCP.Spec.ControlPlane.Deployment, &oldTCP.Spec.ControlPlane.Deployment
+
+	if newDeployment.AdditionalVolumeMounts == nil &&
+		len(newDeployment.AdditionalInitContainers) == 0 &&
+		len(newDeployment.AdditionalContainers) == 0 &&
+		len(newDeployment.AdditionalVolumes) == 0 {
 		return false
 	}
-
-	if newTCP.Spec.ControlPlane.Deployment.AdditionalVolumeMounts != nil && oldTCP.Spec.ControlPlane.Deployment.AdditionalVolumeMounts == nil {
-		return true
-	}
-
-	return !cmp.Equal(newTCP.Spec.ControlPlane.Deployment.AdditionalContainers, oldTCP.Spec.ControlPlane.Deployment.AdditionalContainers) ||
-		!cmp.Equal(newTCP.Spec.ControlPlane.Deployment.AdditionalInitContainers, oldTCP.Spec.ControlPlane.Deployment.AdditionalInitContainers) ||
-		!cmp.Equal(newTCP.Spec.ControlPlane.Deployment.AdditionalVolumes, oldTCP.Spec.ControlPlane.Deployment.AdditionalVolumes) ||
-		!cmp.Equal(newTCP.Spec.ControlPlane.Deployment.AdditionalVolumeMounts, oldTCP.Spec.ControlPlane.Deployment.AdditionalVolumeMounts)
+	// Semantic equality short-circuits on slice length and treats nil and empty slices as equal,
+	// so a client omitting an empty list doesn't trigger a dry-run of the Deployment.
+	return !equality.Semantic.DeepEqual(newDeployment.AdditionalContainers, oldDeployment.AdditionalContainers) ||
+		!equality.Semantic.DeepEqual(newDeployment.AdditionalInitContainers, oldDeployment.AdditionalInitContainers) ||
+		!equality.Semantic.DeepEqual(newDeployment.AdditionalVolumes, oldDeployment.AdditionalVolumes) ||
+		!equality.Semantic.DeepEqual(newDeployment.AdditionalVolumeMounts, oldDeployment.AdditionalVolumeMounts)
 }
 
 func (t TenantControlPlaneDeployment) OnUpdate(newObject runtime.Object, oldObject runtime.Object) AdmissionResponse {
 	return func(ctx context.Context, _ admission.Request) ([]jsonpatch.JsonPatchOperation, error) {
 		tcp, previousTCP := newObject.(*kamajiv1alpha1.TenantControlPlane), oldObject.(*kamajiv1alpha1.TenantControlPlane) //nolint:forcetypeassert
 
-		if !t.shouldTriggerCheck(*tcp, *previousTCP) {
+		if !t.shouldTriggerCheck(tcp, previousTCP) {
 			return nil, nil
 		}
 
