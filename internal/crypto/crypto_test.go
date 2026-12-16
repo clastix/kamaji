@@ -12,6 +12,7 @@ import (
 	"crypto/x509/pkix"
 	"encoding/pem"
 	"math/big"
+	"strings"
 	"testing"
 	"time"
 )
@@ -136,4 +137,47 @@ func TestNewCertificateTemplate(t *testing.T) {
 	if len(a.SubjectKeyId) != 0 {
 		t.Errorf("expected no static SubjectKeyId, got %v", a.SubjectKeyId)
 	}
+}
+
+func TestParsePublicKeyBytes(t *testing.T) {
+	rsaKey, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		t.Fatalf("failed to generate RSA key: %v", err)
+	}
+
+	ecKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatalf("failed to generate ECDSA key: %v", err)
+	}
+
+	encode := func(pub any) []byte {
+		der, mErr := x509.MarshalPKIXPublicKey(pub)
+		if mErr != nil {
+			t.Fatalf("failed to marshal public key: %v", mErr)
+		}
+
+		return pem.EncodeToMemory(&pem.Block{Type: "PUBLIC KEY", Bytes: der})
+	}
+
+	t.Run("RSA public key", func(t *testing.T) {
+		got, pErr := ParsePublicKeyBytes(encode(&rsaKey.PublicKey))
+		if pErr != nil {
+			t.Fatalf("unexpected error: %v", pErr)
+		}
+
+		if !got.Equal(&rsaKey.PublicKey) {
+			t.Fatalf("parsed key does not match the original one")
+		}
+	})
+
+	t.Run("non-RSA public key reports the actual type", func(t *testing.T) {
+		_, pErr := ParsePublicKeyBytes(encode(&ecKey.PublicKey))
+		if pErr == nil {
+			t.Fatalf("expected an error for an ECDSA public key")
+		}
+
+		if !strings.Contains(pErr.Error(), "got *ecdsa.PublicKey") {
+			t.Fatalf("expected the error to report *ecdsa.PublicKey, got: %v", pErr)
+		}
+	})
 }
