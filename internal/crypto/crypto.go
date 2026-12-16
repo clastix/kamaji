@@ -164,7 +164,7 @@ func ParsePublicKeyBytes(content []byte) (*rsa.PublicKey, error) {
 
 	rsaPublicKey, ok := publicKey.(*rsa.PublicKey)
 	if !ok {
-		return nil, fmt.Errorf("expected *rsa.PublicKey, got %T", rsaPublicKey)
+		return nil, fmt.Errorf("expected *rsa.PublicKey, got %T", publicKey)
 	}
 
 	return rsaPublicKey, nil
