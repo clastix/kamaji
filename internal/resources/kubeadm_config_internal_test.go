@@ -6,6 +6,15 @@ package resources
 import (
 	"reflect"
 	"testing"
+
+	corev1 "k8s.io/api/core/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/types"
+	kubeadmapi "k8s.io/kubernetes/cmd/kubeadm/app/apis/kubeadm"
+	fakeclient "sigs.k8s.io/controller-runtime/pkg/client/fake"
+
+	kamajiv1alpha1 "github.com/clastix/kamaji/api/v1alpha1"
 )
 
 func TestCanonicalSAN(t *testing.T) {
@@ -75,6 +84,59 @@ func TestMergeCertSANs(t *testing.T) {
 			got := mergeCertSANs(tt.management, tt.certSANs, tt.additional)
 			if !reflect.DeepEqual(got, tt.want) {
 				t.Fatalf("mergeCertSANs(%q, %v, %v) = %v, want %v", tt.management, tt.certSANs, tt.additional, got, tt.want)
+			}
+		})
+	}
+}
+
+// TestKubeadmConfigResource_KeyAlgorithm covers the path every kubeadm-minted
+// key takes: the resource stores the configured algorithm in the kubeadm
+// ConfigMap, and the certificate resources read it back from there.
+func TestKubeadmConfigResource_KeyAlgorithm(t *testing.T) {
+	scheme := runtime.NewScheme()
+	if err := kamajiv1alpha1.AddToScheme(scheme); err != nil {
+		t.Fatalf("adding kamaji scheme: %v", err)
+	}
+	if err := corev1.AddToScheme(scheme); err != nil {
+		t.Fatalf("adding corev1 scheme: %v", err)
+	}
+
+	for _, tc := range []struct {
+		configured kubeadmapi.EncryptionAlgorithmType
+		want       kubeadmapi.EncryptionAlgorithmType
+	}{
+		{configured: "", want: kubeadmapi.EncryptionAlgorithmRSA2048},
+		{configured: kubeadmapi.EncryptionAlgorithmRSA4096, want: kubeadmapi.EncryptionAlgorithmRSA4096},
+	} {
+		t.Run(string(tc.want), func(t *testing.T) {
+			ctx := t.Context()
+			tcp := &kamajiv1alpha1.TenantControlPlane{
+				ObjectMeta: metav1.ObjectMeta{Name: "tcp", Namespace: "ns", UID: types.UID("tcp-uid")},
+				Status:     kamajiv1alpha1.TenantControlPlaneStatus{ControlPlaneEndpoint: "10.0.0.1:6443"},
+			}
+			svc := &corev1.Service{
+				ObjectMeta: metav1.ObjectMeta{Name: tcp.Name, Namespace: tcp.Namespace},
+				Spec:       corev1.ServiceSpec{Type: corev1.ServiceTypeClusterIP, ClusterIP: "10.0.0.1"},
+			}
+			c := fakeclient.NewClientBuilder().WithScheme(scheme).WithObjects(tcp, svc).Build()
+
+			r := &KubeadmConfigResource{Client: c, ETCDs: []string{"https://etcd:2379"}, KeyAlgorithm: tc.configured}
+			if err := r.Define(ctx, tcp); err != nil {
+				t.Fatalf("Define: %v", err)
+			}
+			if _, err := r.CreateOrUpdate(ctx, tcp); err != nil {
+				t.Fatalf("CreateOrUpdate: %v", err)
+			}
+			if err := r.UpdateTenantControlPlaneStatus(ctx, tcp); err != nil {
+				t.Fatalf("UpdateTenantControlPlaneStatus: %v", err)
+			}
+
+			stored, err := getStoredKubeadmConfiguration(ctx, c, t.TempDir(), tcp)
+			if err != nil {
+				t.Fatalf("getStoredKubeadmConfiguration: %v", err)
+			}
+			if got := stored.InitConfiguration.EncryptionAlgorithm; got != tc.want {
+				t.Errorf("stored EncryptionAlgorithm = %q, want %q", got, tc.want)
 			}
 		})
 	}

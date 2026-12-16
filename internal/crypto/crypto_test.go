@@ -14,6 +14,8 @@ import (
 	"math/big"
 	"testing"
 	"time"
+
+	kubeadmapi "k8s.io/kubernetes/cmd/kubeadm/app/apis/kubeadm"
 )
 
 func TestParsePrivateKeyBytes(t *testing.T) {
@@ -135,5 +137,81 @@ func TestNewCertificateTemplate(t *testing.T) {
 
 	if len(a.SubjectKeyId) != 0 {
 		t.Errorf("expected no static SubjectKeyId, got %v", a.SubjectKeyId)
+	}
+}
+
+func TestValidateKeyAlgorithm(t *testing.T) {
+	for _, alg := range []kubeadmapi.EncryptionAlgorithmType{
+		kubeadmapi.EncryptionAlgorithmRSA2048,
+		kubeadmapi.EncryptionAlgorithmRSA3072,
+		kubeadmapi.EncryptionAlgorithmRSA4096,
+	} {
+		if err := ValidateKeyAlgorithm(alg); err != nil {
+			t.Errorf("ValidateKeyAlgorithm(%q) = %v, want nil", alg, err)
+		}
+	}
+
+	for _, alg := range []kubeadmapi.EncryptionAlgorithmType{
+		"",
+		kubeadmapi.EncryptionAlgorithmECDSAP256,
+		kubeadmapi.EncryptionAlgorithmECDSAP384,
+		"RSA-1024",
+		"rsa-3072",
+	} {
+		if err := ValidateKeyAlgorithm(alg); err == nil {
+			t.Errorf("ValidateKeyAlgorithm(%q) = nil, want an error", alg)
+		}
+	}
+}
+
+func TestGenerateCertificatePrivateKeyPairKeySize(t *testing.T) {
+	caCert, caKey, err := GenerateSelfSignedCA()
+	if err != nil {
+		t.Fatalf("failed to generate CA: %v", err)
+	}
+
+	tests := []struct {
+		algorithm kubeadmapi.EncryptionAlgorithmType
+		wantBits  int
+	}{
+		{"", 2048}, // kubeadm's meaning of an unset algorithm
+		{kubeadmapi.EncryptionAlgorithmRSA2048, 2048},
+		{kubeadmapi.EncryptionAlgorithmRSA3072, 3072},
+		{kubeadmapi.EncryptionAlgorithmRSA4096, 4096},
+	}
+	for _, tt := range tests {
+		t.Run(string(tt.algorithm), func(t *testing.T) {
+			crt, key, err := GenerateCertificatePrivateKeyPair(NewCertificateTemplate("test"), caCert, caKey, tt.algorithm)
+			if err != nil {
+				t.Fatalf("GenerateCertificatePrivateKeyPair() error = %v", err)
+			}
+
+			block, _ := pem.Decode(key.Bytes())
+			if block == nil || block.Type != "RSA PRIVATE KEY" {
+				t.Fatalf("expected a PKCS#1 RSA PEM block, got %+v", block)
+			}
+			privateKey, err := x509.ParsePKCS1PrivateKey(block.Bytes)
+			if err != nil {
+				t.Fatalf("failed to parse private key: %v", err)
+			}
+			if got := privateKey.N.BitLen(); got != tt.wantBits {
+				t.Errorf("expected a %d-bit key, got %d bits", tt.wantBits, got)
+			}
+
+			if valid, err := IsValidCertificateKeyPairBytes(crt.Bytes(), key.Bytes(), time.Hour); err != nil || !valid {
+				t.Errorf("expected a valid certificate and key pair, got valid=%v err=%v", valid, err)
+			}
+		})
+	}
+}
+
+func TestGenerateCertificatePrivateKeyPairRefusesECDSA(t *testing.T) {
+	caCert, caKey, err := GenerateSelfSignedCA()
+	if err != nil {
+		t.Fatalf("failed to generate CA: %v", err)
+	}
+
+	if _, _, err = GenerateCertificatePrivateKeyPair(NewCertificateTemplate("test"), caCert, caKey, kubeadmapi.EncryptionAlgorithmECDSAP384); err == nil {
+		t.Fatal("expected an error for ECDSA-P384, got none")
 	}
 }

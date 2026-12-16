@@ -12,6 +12,7 @@ import (
 	"github.com/prometheus/client_golang/prometheus"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	kubeadmapi "k8s.io/kubernetes/cmd/kubeadm/app/apis/kubeadm"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
@@ -30,6 +31,8 @@ type Certificate struct {
 	Name                    string
 	DataStore               kamajiv1alpha1.DataStore
 	CertExpirationThreshold time.Duration
+	// KeyAlgorithm is the algorithm of the certificate's key.
+	KeyAlgorithm kubeadmapi.EncryptionAlgorithmType
 }
 
 func (r *Certificate) GetHistogram() prometheus.Histogram {
@@ -140,7 +143,7 @@ func (r *Certificate) mutate(ctx context.Context, tenantControlPlane *kamajiv1al
 					return err
 				}
 
-				if crt, key, err = crypto.GenerateCertificatePrivateKeyPair(crypto.NewCertificateTemplate(tenantControlPlane.Status.Storage.Setup.User), ca, privateKey); err != nil {
+				if crt, key, err = crypto.GenerateCertificatePrivateKeyPair(crypto.NewCertificateTemplate(tenantControlPlane.Status.Storage.Setup.User), ca, privateKey, r.KeyAlgorithm); err != nil {
 					logger.Error(err, "unable to generate certificate and private key")
 
 					return err

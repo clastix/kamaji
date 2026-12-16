@@ -29,6 +29,7 @@ spec:
         - --leader-elect
         - --metrics-bind-address={{ .Values.metricsBindAddress }}
         - --tmp-directory={{ .Values.temporaryDirectoryPath }}
+        - --key-algorithm={{ .Values.keyAlgorithm }}
         {{- if not (eq .Values.defaultDatastoreName "") }}
         - --datastore={{ .Values.defaultDatastoreName }}
         {{- end }}

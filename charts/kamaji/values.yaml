@@ -15,6 +15,9 @@ image:
 # -- A list of extra arguments to add to the kamaji controller default ones
 extraArgs: []
 
+# -- Algorithm of the keys generated for Tenant Control Planes: RSA-2048, RSA-3072, or RSA-4096. Existing keys are kept until their certificate is rotated.
+keyAlgorithm: RSA-2048
+
 serviceMonitor:
   # -- Toggle the ServiceMonitor true if you have Prometheus Operator installed and configured
   enabled: false

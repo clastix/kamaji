@@ -14,6 +14,7 @@ import (
 	k8serrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	k8stypes "k8s.io/apimachinery/pkg/types"
+	kubeadmapi "k8s.io/kubernetes/cmd/kubeadm/app/apis/kubeadm"
 	kubeadmconstants "k8s.io/kubernetes/cmd/kubeadm/app/constants"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -32,6 +33,8 @@ type CertificateResource struct {
 	resource                *corev1.Secret
 	Client                  client.Client
 	CertExpirationThreshold time.Duration
+	// KeyAlgorithm is the algorithm of the certificate's key.
+	KeyAlgorithm kubeadmapi.EncryptionAlgorithmType
 }
 
 func (r *CertificateResource) GetHistogram() prometheus.Histogram {
@@ -150,7 +153,7 @@ func (r *CertificateResource) mutate(ctx context.Context, tenantControlPlane *ka
 			PrivateKey:  secretCA.Data[kubeadmconstants.CAKeyName],
 		}
 
-		cert, privKey, err := crypto.GenerateCertificatePrivateKeyPair(crypto.NewCertificateTemplate(CertCommonName), ca.Certificate, ca.PrivateKey)
+		cert, privKey, err := crypto.GenerateCertificatePrivateKeyPair(crypto.NewCertificateTemplate(CertCommonName), ca.Certificate, ca.PrivateKey, r.KeyAlgorithm)
 		if err != nil {
 			logger.Error(err, "unable to generate certificate and private key")
 

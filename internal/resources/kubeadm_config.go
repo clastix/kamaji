@@ -11,6 +11,7 @@ import (
 	"github.com/prometheus/client_golang/prometheus"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	kubeadmapi "k8s.io/kubernetes/cmd/kubeadm/app/apis/kubeadm"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
@@ -26,6 +27,10 @@ type KubeadmConfigResource struct {
 	Client       client.Client
 	ETCDs        []string
 	TmpDirectory string
+	// KeyAlgorithm is kubeadm's EncryptionAlgorithm for the tenant: the
+	// algorithm of every key minted from this configuration. Empty keeps
+	// kubeadm's default.
+	KeyAlgorithm kubeadmapi.EncryptionAlgorithmType
 }
 
 func (r *KubeadmConfigResource) GetHistogram() prometheus.Histogram {
@@ -197,6 +202,12 @@ func (r *KubeadmConfigResource) mutate(ctx context.Context, tenantControlPlane *
 		config, err := kubeadm.CreateKubeadmInitConfiguration(params)
 		if err != nil {
 			return err
+		}
+		// Set here rather than as a kubeadm.Parameters field: Configuration.Checksum
+		// hashes Parameters, and the kubeconfigs compare against it, so even an
+		// unset new field there would regenerate every tenant's kubeconfigs.
+		if r.KeyAlgorithm != "" {
+			config.InitConfiguration.EncryptionAlgorithm = r.KeyAlgorithm
 		}
 		if r.resource.Data, err = kubeadm.GetKubeadmInitConfigurationMap(*config); err != nil {
 			logger.Error(err, "cannot retrieve kubeadm init configuration")
