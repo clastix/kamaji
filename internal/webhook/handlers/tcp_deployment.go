@@ -38,6 +38,7 @@ func (t TenantControlPlaneDeployment) shouldTriggerCheck(newTCP, oldTCP *kamajiv
 	newDeployment, oldDeployment := &newTCP.Spec.ControlPlane.Deployment, &oldTCP.Spec.ControlPlane.Deployment
 
 	if newDeployment.AdditionalVolumeMounts == nil &&
+		newDeployment.ExtraEnvVars == nil &&
 		len(newDeployment.AdditionalInitContainers) == 0 &&
 		len(newDeployment.AdditionalContainers) == 0 &&
 		len(newDeployment.AdditionalVolumes) == 0 {
@@ -48,7 +49,8 @@ func (t TenantControlPlaneDeployment) shouldTriggerCheck(newTCP, oldTCP *kamajiv
 	return !equality.Semantic.DeepEqual(newDeployment.AdditionalContainers, oldDeployment.AdditionalContainers) ||
 		!equality.Semantic.DeepEqual(newDeployment.AdditionalInitContainers, oldDeployment.AdditionalInitContainers) ||
 		!equality.Semantic.DeepEqual(newDeployment.AdditionalVolumes, oldDeployment.AdditionalVolumes) ||
-		!equality.Semantic.DeepEqual(newDeployment.AdditionalVolumeMounts, oldDeployment.AdditionalVolumeMounts)
+		!equality.Semantic.DeepEqual(newDeployment.AdditionalVolumeMounts, oldDeployment.AdditionalVolumeMounts) ||
+		!equality.Semantic.DeepEqual(newDeployment.ExtraEnvVars, oldDeployment.ExtraEnvVars)
 }
 
 func (t TenantControlPlaneDeployment) OnUpdate(newObject runtime.Object, oldObject runtime.Object) AdmissionResponse {

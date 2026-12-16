@@ -326,6 +326,9 @@ type DeploymentSpec struct {
 	// AdditionalVolumeMounts allows to mount an additional volume into each component of the Control Plane
 	// (kube-apiserver, controller-manager, and scheduler).
 	AdditionalVolumeMounts *AdditionalVolumeMounts `json:"additionalVolumeMounts,omitempty"`
+	// ExtraEnvVars allows setting environment variables on each component of the Control Plane
+	// (kube-apiserver, controller-manager, and scheduler), such as GOMEMLIMIT.
+	ExtraEnvVars *ControlPlaneExtraEnvVars `json:"extraEnvVars,omitempty"`
 	// Probes defines the probe configuration for the Control Plane components
 	// (kube-apiserver, controller-manager, and scheduler).
 	// Override TimeoutSeconds, PeriodSeconds, and FailureThreshold for resource-constrained environments.
@@ -346,6 +349,19 @@ type AdditionalVolumeMounts struct {
 	APIServer         []corev1.VolumeMount `json:"apiServer,omitempty"`
 	ControllerManager []corev1.VolumeMount `json:"controllerManager,omitempty"`
 	Scheduler         []corev1.VolumeMount `json:"scheduler,omitempty"`
+}
+
+// ControlPlaneExtraEnvVars allows setting environment variables on the Control Plane components.
+type ControlPlaneExtraEnvVars struct {
+	// +listType=map
+	// +listMapKey=name
+	APIServer []corev1.EnvVar `json:"apiServer,omitempty"`
+	// +listType=map
+	// +listMapKey=name
+	ControllerManager []corev1.EnvVar `json:"controllerManager,omitempty"`
+	// +listType=map
+	// +listMapKey=name
+	Scheduler []corev1.EnvVar `json:"scheduler,omitempty"`
 }
 
 // ControlPlaneExtraArgs allows specifying additional arguments to the Control Plane components.
