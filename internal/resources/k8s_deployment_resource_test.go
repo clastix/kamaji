@@ -156,3 +156,62 @@ var _ = Describe("KubernetesDeploymentResource Konnectivity", func() {
 		Expect(apiServerArgs(podSpec())).To(ContainSubstring("--egress-selector-config-file=/custom/egress.yaml"))
 	})
 })
+
+var _ = Describe("KubernetesDeploymentResource version status", func() {
+	var (
+		ctx        context.Context
+		fakeClient client.Client
+		tcp        *kamajiv1alpha1.TenantControlPlane
+	)
+
+	reconcile := func() {
+		resource := &resources.KubernetesDeploymentResource{Client: fakeClient}
+		Expect(resource.Define(ctx, tcp)).To(Succeed())
+
+		_, err := resource.CreateOrUpdate(ctx, tcp)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(resource.UpdateTenantControlPlaneStatus(ctx, tcp)).To(Succeed())
+	}
+
+	BeforeEach(func() {
+		ctx = context.Background()
+		tcp = &kamajiv1alpha1.TenantControlPlane{
+			ObjectMeta: metav1.ObjectMeta{Name: "test-tcp", Namespace: "default"},
+			Spec: kamajiv1alpha1.TenantControlPlaneSpec{
+				ControlPlane: kamajiv1alpha1.ControlPlane{
+					Deployment: kamajiv1alpha1.DeploymentSpec{Replicas: new(int32(2))},
+				},
+				Kubernetes: kamajiv1alpha1.KubernetesSpec{Version: "v1.35.0"},
+			},
+		}
+		tcp.Status.Kubernetes.Version.Version = "v1.34.0"
+
+		// The upgrade has changed the Deployment spec, but the Deployment controller has not
+		// observed it yet: the counts still describe the old pods, all updated and ready.
+		fakeClient = fake.NewClientBuilder().WithScheme(runtimeScheme).WithObjects(&appsv1.Deployment{
+			ObjectMeta: metav1.ObjectMeta{Name: "test-tcp", Namespace: "default", Generation: 2},
+			Status: appsv1.DeploymentStatus{
+				ObservedGeneration: 1,
+				Replicas:           2,
+				UpdatedReplicas:    2,
+				ReadyReplicas:      2,
+				AvailableReplicas:  2,
+			},
+		}).Build()
+	})
+
+	It("reports Upgrading until the Deployment controller has observed the new spec", func() {
+		reconcile()
+		Expect(tcp.Status.Kubernetes.Version.Status).To(HaveValue(Equal(kamajiv1alpha1.VersionUpgrading)))
+		Expect(tcp.Status.Kubernetes.Version.Version).To(Equal("v1.34.0"))
+
+		var deployment appsv1.Deployment
+		Expect(fakeClient.Get(ctx, client.ObjectKeyFromObject(tcp), &deployment)).To(Succeed())
+		deployment.Status.ObservedGeneration = deployment.Generation
+		Expect(fakeClient.Status().Update(ctx, &deployment)).To(Succeed())
+
+		reconcile()
+		Expect(tcp.Status.Kubernetes.Version.Status).To(HaveValue(Equal(kamajiv1alpha1.VersionReady)))
+		Expect(tcp.Status.Kubernetes.Version.Version).To(Equal("v1.35.0"))
+	})
+})

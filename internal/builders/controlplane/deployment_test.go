@@ -11,6 +11,7 @@ import (
 	. "github.com/onsi/gomega"
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/util/intstr"
 	pointer "k8s.io/utils/ptr"
 
 	kamajiv1alpha1 "github.com/clastix/kamaji/api/v1alpha1"
@@ -508,6 +509,32 @@ var _ = Describe("Controlplane Deployment", func() {
 			Expect(podSpec.ServiceAccountName).To(Equal("another-sa"))
 			Expect(podSpec.AutomountServiceAccountToken).ToNot(BeNil())
 			Expect(*podSpec.AutomountServiceAccountToken).To(BeFalse())
+		})
+	})
+
+	Describe("rollout strategy", func() {
+		It("defaults to a blue/green rollout: maxSurge 100%, maxUnavailable 0", func() {
+			var spec appsv1.DeploymentSpec
+			d.setStrategy(&spec, kamajiv1alpha1.TenantControlPlane{})
+
+			Expect(spec.Strategy.RollingUpdate).ToNot(BeNil())
+			Expect(spec.Strategy.RollingUpdate.MaxSurge).To(HaveValue(Equal(intstr.FromString("100%"))))
+			Expect(spec.Strategy.RollingUpdate.MaxUnavailable).To(HaveValue(Equal(intstr.FromInt32(0))))
+		})
+
+		It("keeps the rolling update values set in the TenantControlPlane", func() {
+			maxSurge, maxUnavailable := intstr.FromInt32(1), intstr.FromInt32(1)
+			tcp := kamajiv1alpha1.TenantControlPlane{}
+			tcp.Spec.ControlPlane.Deployment.Strategy.RollingUpdate = &appsv1.RollingUpdateDeployment{
+				MaxSurge:       &maxSurge,
+				MaxUnavailable: &maxUnavailable,
+			}
+
+			var spec appsv1.DeploymentSpec
+			d.setStrategy(&spec, tcp)
+
+			Expect(spec.Strategy.RollingUpdate.MaxSurge).To(HaveValue(Equal(maxSurge)))
+			Expect(spec.Strategy.RollingUpdate.MaxUnavailable).To(HaveValue(Equal(maxUnavailable)))
 		})
 	})
 
