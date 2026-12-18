@@ -9,10 +9,11 @@ site_author: bsctl
 site_description: >-
   Kamaji is the Control Plane Manager for Kubernetes
 
-copyright: Copyright &copy; 2020 - 2025 Clastix Labs
+copyright: 'Copyright &copy; 2020 - 2026 <a href="https://clastix.io/kamaji/?utm_source=kamaji&utm_medium=docs&utm_content=footer">Clastix Labs</a>'
 
 theme:
   name: material
+  custom_dir: overrides
   features:
     - navigation.tabs
     - navigation.indexes
@@ -37,7 +38,9 @@ theme:
         name: Switch to light mode
   favicon: images/favicon.png
   logo: images/logo.png
-  custom_dir: overrides
+
+extra_css:
+  - stylesheets/clastix.css
 
 markdown_extensions:
   - admonition
