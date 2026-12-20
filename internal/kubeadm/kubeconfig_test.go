@@ -76,6 +76,68 @@ func TestCreateKubeconfigRejectsUnknownFile(t *testing.T) {
 	require.Error(t, err)
 }
 
+// TestServerForKubeconfigMatchesGeneratedKubeconfig pins the derivation used to detect a stale
+// kubeconfig to the one kubeadm performs while generating it: if the two ever drift, kubeconfigs
+// would be rewritten at every reconciliation or kept stale forever.
+func TestServerForKubeconfigMatchesGeneratedKubeconfig(t *testing.T) {
+	initConfiguration, err := kubeadmconfig.DefaultedStaticInitConfiguration()
+	require.NoError(t, err)
+
+	initConfiguration.ControlPlaneEndpoint = "tenant.example.test:6443"
+	initConfiguration.CertificatesDir = filepath.Join(t.TempDir(), "pki")
+	config := &Configuration{InitConfiguration: *initConfiguration}
+
+	ca, err := GenerateCACertificatePrivateKeyPair(kubeadmconstants.CACertAndKeyBaseName, config)
+	require.NoError(t, err)
+
+	for _, name := range []string{
+		kubeadmconstants.AdminKubeConfigFileName,
+		kubeadmconstants.SuperAdminKubeConfigFileName,
+		kubeadmconstants.ControllerManagerKubeConfigFileName,
+		kubeadmconstants.SchedulerKubeConfigFileName,
+	} {
+		t.Run(name, func(t *testing.T) {
+			content, err := createKubeconfig(name, *ca, config, time.Now())
+			require.NoError(t, err)
+
+			got, err := clientcmd.Load(content)
+			require.NoError(t, err)
+			require.Len(t, got.Clusters, 1)
+
+			want, err := ServerForKubeconfig(name, config)
+			require.NoError(t, err)
+
+			for clusterName, cluster := range got.Clusters {
+				require.Equal(t, want, cluster.Server, "cluster %q", clusterName)
+			}
+		})
+	}
+}
+
+func TestIsKubeconfigServerValid(t *testing.T) {
+	initConfiguration, err := kubeadmconfig.DefaultedStaticInitConfiguration()
+	require.NoError(t, err)
+
+	initConfiguration.ControlPlaneEndpoint = "tenant.example.test:6443"
+	initConfiguration.CertificatesDir = filepath.Join(t.TempDir(), "pki")
+	config := &Configuration{InitConfiguration: *initConfiguration}
+
+	ca, err := GenerateCACertificatePrivateKeyPair(kubeadmconstants.CACertAndKeyBaseName, config)
+	require.NoError(t, err)
+
+	content, err := createKubeconfig(kubeadmconstants.AdminKubeConfigFileName, *ca, config, time.Now())
+	require.NoError(t, err)
+
+	server, err := ServerForKubeconfig(kubeadmconstants.AdminKubeConfigFileName, config)
+	require.NoError(t, err)
+
+	require.True(t, IsKubeconfigServerValid(content, server))
+	require.False(t, IsKubeconfigServerValid(content, "https://previous.example.test:6443"))
+	require.False(t, IsKubeconfigServerValid(content, ""))
+	require.False(t, IsKubeconfigServerValid(nil, server))
+	require.False(t, IsKubeconfigServerValid([]byte("not a kubeconfig"), server))
+}
+
 func kubeadmKubeconfig(t *testing.T, name string, ca CertificatePrivateKeyPair, config *Configuration) *clientcmdapi.Config {
 	t.Helper()
 
