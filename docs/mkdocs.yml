@@ -78,6 +78,7 @@ nav:
   - guides/pausing.md
   - guides/write-permissions.md
   - guides/pod-security-restricted.md
+  - guides/rbac-bootstrap.md
   - guides/datastore-migration.md
   - guides/datastore-overrides.md
   - guides/datastore-defragmentation.md
