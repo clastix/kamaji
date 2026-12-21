@@ -10,30 +10,35 @@ import (
 	"strings"
 
 	"github.com/go-pg/pg/v10"
+	"github.com/go-pg/pg/v10/types"
 
 	kamajiv1alpha1 "github.com/clastix/kamaji/api/v1alpha1"
 	"github.com/clastix/kamaji/internal/datastore/errors"
 )
 
 const (
-	// Identifiers (database and role names) cannot be passed as bind parameters,
-	// so the `%s` verbs below must only ever be fed values run through
-	// quotePostgreSQLIdentifier. Plain values keep using the `?` placeholder as
-	// regular bind parameters.
+	// Every statement below is a constant: no caller-controlled text is ever
+	// formatted into the query string, since go-pg expands the `?` placeholders
+	// against the string it is handed and would happily consume a `?` smuggled
+	// in through a database or role name. Identifiers cannot be sent as
+	// protocol-level parameters, so they travel as postgresqlIdent parameters,
+	// which are quoted while being appended; plain values are regular bind
+	// parameters.
 	postgresqlFetchDBStatement            = "SELECT FROM pg_database WHERE datname = ?"
-	postgresqlCreateDBStatement           = `CREATE DATABASE %s`
+	postgresqlCreateDBStatement           = `CREATE DATABASE ?`
 	postgresqlUserExists                  = "SELECT 1 FROM pg_roles WHERE rolname = ?"
-	postgresqlCreateUserStatement         = `CREATE ROLE %s LOGIN PASSWORD ?`
-	postgresqlUpdateUserStatement         = `ALTER ROLE %s WITH PASSWORD ?`
+	postgresqlCreateUserStatement         = `CREATE ROLE ? LOGIN PASSWORD ?`
+	postgresqlUpdateUserStatement         = `ALTER ROLE ? WITH PASSWORD ?`
 	postgresqlShowGrantsStatement         = "SELECT has_database_privilege(rolname, ?, 'create') from pg_roles where rolcanlogin and rolname = ?"
 	postgresqlShowOwnershipStatement      = "SELECT 't' FROM pg_catalog.pg_database AS d WHERE d.datname = ? AND pg_catalog.pg_get_userbyid(d.datdba) = ?"
 	postgresqlShowTableOwnershipStatement = "SELECT 't' from pg_tables where tableowner = ? AND tablename = ?"
 	postgresqlKineTableExistsStatement    = "SELECT 't' FROM pg_tables WHERE schemaname = ? AND tablename  = ?"
-	postgresqlGrantPrivilegesStatement    = `GRANT CONNECT, CREATE ON DATABASE %s TO %s`
-	postgresqlChangeOwnerStatement        = `ALTER DATABASE %s OWNER TO %s`
-	postgresqlRevokePrivilegesStatement   = `REVOKE ALL PRIVILEGES ON DATABASE %s FROM %s`
-	postgresqlDropRoleStatement           = `DROP ROLE %s`
-	postgresqlDropDBStatement             = `DROP DATABASE %s WITH (FORCE)`
+	postgresqlGrantPrivilegesStatement    = `GRANT CONNECT, CREATE ON DATABASE ? TO ?`
+	postgresqlChangeOwnerStatement        = `ALTER DATABASE ? OWNER TO ?`
+	postgresqlChangeTableOwnerStatement   = `ALTER TABLE kine OWNER TO ?`
+	postgresqlRevokePrivilegesStatement   = `REVOKE ALL PRIVILEGES ON DATABASE ? FROM ?`
+	postgresqlDropRoleStatement           = `DROP ROLE ?`
+	postgresqlDropDBStatement             = `DROP DATABASE ? WITH (FORCE)`
 )
 
 type PostgreSQLConnection struct {
@@ -139,7 +144,7 @@ func (r *PostgreSQLConnection) UserExists(ctx context.Context, user string) (boo
 }
 
 func (r *PostgreSQLConnection) CreateUser(ctx context.Context, user, password string) error {
-	_, err := r.db.ExecContext(ctx, fmt.Sprintf(postgresqlCreateUserStatement, quotePostgreSQLIdentifier(user)), password)
+	_, err := r.db.ExecContext(ctx, postgresqlCreateUserStatement, postgresqlIdent(user), password)
 	if err != nil {
 		return errors.NewCreateUserError(err)
 	}
@@ -148,7 +153,7 @@ func (r *PostgreSQLConnection) CreateUser(ctx context.Context, user, password st
 }
 
 func (r *PostgreSQLConnection) UpdateUser(ctx context.Context, user, password string) error {
-	_, err := r.db.ExecContext(ctx, fmt.Sprintf(postgresqlUpdateUserStatement, quotePostgreSQLIdentifier(user)), password)
+	_, err := r.db.ExecContext(ctx, postgresqlUpdateUserStatement, postgresqlIdent(user), password)
 	if err != nil {
 		return errors.NewUpdateUserError(err)
 	}
@@ -166,7 +171,7 @@ func (r *PostgreSQLConnection) DBExists(ctx context.Context, dbName string) (boo
 }
 
 func (r *PostgreSQLConnection) CreateDB(ctx context.Context, dbName string) error {
-	_, err := r.db.ExecContext(ctx, fmt.Sprintf(postgresqlCreateDBStatement, quotePostgreSQLIdentifier(dbName)))
+	_, err := r.db.ExecContext(ctx, postgresqlCreateDBStatement, postgresqlIdent(dbName))
 	if err != nil {
 		return errors.NewCreateDBError(err)
 	}
@@ -214,14 +219,14 @@ func (r *PostgreSQLConnection) GrantPrivilegesExists(ctx context.Context, user, 
 }
 
 func (r *PostgreSQLConnection) GrantPrivileges(ctx context.Context, user, dbName string) error {
-	if _, err := r.db.ExecContext(ctx, fmt.Sprintf(postgresqlGrantPrivilegesStatement, quotePostgreSQLIdentifier(dbName), quotePostgreSQLIdentifier(user))); err != nil {
+	if _, err := r.db.ExecContext(ctx, postgresqlGrantPrivilegesStatement, postgresqlIdent(dbName), postgresqlIdent(user)); err != nil {
 		return errors.NewGrantPrivilegesError(err)
 	}
 
 	dbConn := r.switchDatabaseFn(dbName)
 	defer dbConn.Close()
 
-	if _, err := dbConn.ExecContext(ctx, fmt.Sprintf(postgresqlChangeOwnerStatement, quotePostgreSQLIdentifier(dbName), quotePostgreSQLIdentifier(user))); err != nil {
+	if _, err := dbConn.ExecContext(ctx, postgresqlChangeOwnerStatement, postgresqlIdent(dbName), postgresqlIdent(user)); err != nil {
 		return errors.NewGrantPrivilegesError(err)
 	}
 
@@ -231,7 +236,7 @@ func (r *PostgreSQLConnection) GrantPrivileges(ctx context.Context, user, dbName
 	}
 
 	if tableExists {
-		if _, err = dbConn.ExecContext(ctx, fmt.Sprintf("ALTER TABLE kine OWNER TO %s", quotePostgreSQLIdentifier(user))); err != nil {
+		if _, err = dbConn.ExecContext(ctx, postgresqlChangeTableOwnerStatement, postgresqlIdent(user)); err != nil {
 			return errors.NewGrantPrivilegesError(err)
 		}
 	}
@@ -240,7 +245,7 @@ func (r *PostgreSQLConnection) GrantPrivileges(ctx context.Context, user, dbName
 }
 
 func (r *PostgreSQLConnection) DeleteUser(ctx context.Context, user string) error {
-	if _, err := r.db.ExecContext(ctx, fmt.Sprintf(postgresqlDropRoleStatement, quotePostgreSQLIdentifier(user))); err != nil {
+	if _, err := r.db.ExecContext(ctx, postgresqlDropRoleStatement, postgresqlIdent(user)); err != nil {
 		return errors.NewDeleteUserError(err)
 	}
 
@@ -252,7 +257,7 @@ func (r *PostgreSQLConnection) DeleteDB(ctx context.Context, dbName string) erro
 		return errors.NewCannotDeleteDatabaseError(fmt.Errorf("cannot grant privileges to root user: %w", err))
 	}
 
-	if _, err := r.db.ExecContext(ctx, fmt.Sprintf(postgresqlDropDBStatement, quotePostgreSQLIdentifier(dbName))); err != nil {
+	if _, err := r.db.ExecContext(ctx, postgresqlDropDBStatement, postgresqlIdent(dbName)); err != nil {
 		return errors.NewCannotDeleteDatabaseError(err)
 	}
 
@@ -260,7 +265,7 @@ func (r *PostgreSQLConnection) DeleteDB(ctx context.Context, dbName string) erro
 }
 
 func (r *PostgreSQLConnection) RevokePrivileges(ctx context.Context, user, dbName string) error {
-	if _, err := r.db.ExecContext(ctx, fmt.Sprintf(postgresqlRevokePrivilegesStatement, quotePostgreSQLIdentifier(dbName), quotePostgreSQLIdentifier(user))); err != nil {
+	if _, err := r.db.ExecContext(ctx, postgresqlRevokePrivilegesStatement, postgresqlIdent(dbName), postgresqlIdent(user)); err != nil {
 		return errors.NewRevokePrivilegesError(err)
 	}
 
@@ -297,14 +302,31 @@ func (r *PostgreSQLConnection) kineTableExists(ctx context.Context, db *pg.DB) (
 	return tableExists == "t", nil
 }
 
+// postgresqlIdent is a PostgreSQL identifier (a database or role name) passed
+// to go-pg as a bind parameter. PostgreSQL cannot bind identifiers, so the
+// value still ends up inside the statement text, but go-pg appends parameters
+// to the already-expanded query instead of scanning them: that keeps a `?` in
+// a tenant-controlled name from being treated as a placeholder and swallowing
+// the next parameter, such as the role password.
+type postgresqlIdent string
+
+// Without this, go-pg would fall back to reflection and render the identifier
+// as a string literal.
+var _ types.ValueAppender = postgresqlIdent("")
+
+func (i postgresqlIdent) AppendValue(b []byte, _ int) ([]byte, error) {
+	return append(b, quotePostgreSQLIdentifier(string(i))...), nil
+}
+
 // quotePostgreSQLIdentifier safely quotes a PostgreSQL identifier (such as a
-// database or role name) so it can be interpolated into a statement: it wraps
-// the value in double quotes and doubles any embedded double quote, preventing
-// a malicious value from breaking out of the identifier and injecting SQL. NUL
-// bytes, which are illegal in identifiers, are stripped. Identifiers cannot be
-// supplied as bind parameters, hence the manual quoting. The whole value is
+// database or role name) so it can be appended to a statement: it wraps the
+// value in double quotes and doubles any embedded double quote, preventing a
+// malicious value from breaking out of the identifier and injecting SQL. NUL
+// bytes, which are illegal in identifiers, are stripped. The whole value is
 // treated as a single identifier (dots are not treated as schema separators),
-// preserving the historical behaviour for dotted database/role names.
+// preserving the historical behaviour for dotted database/role names; go-pg's
+// own pg.Ident is unsuitable for that reason, as it splits on dots and gives
+// `*` a special meaning.
 func quotePostgreSQLIdentifier(identifier string) string {
 	identifier = strings.ReplaceAll(identifier, "\x00", "")
 
