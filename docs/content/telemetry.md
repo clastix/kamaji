@@ -41,7 +41,7 @@ We respect the privacy and autonomy of our users. If you prefer not to participa
 
 For Helm based deployments, include the `--set telemetry.disabled=true` flag when installing or upgrading Kamaji.
 
-For manual deployments, set the flag `--disable-telemetry=true` int the Kamaji controller configuration to disable telemetry reporting.
+For manual deployments, set the flag `--disable-telemetry=true` in the Kamaji controller configuration to disable telemetry reporting.
 
 To re-enable telemetry, simply reverse the opt-out process using the appropriate method for your deployment.
 

@@ -48,7 +48,7 @@ check the `golangci-lint`, so ensure your changes respect the coding standard. Y
 golangci-lint run -c .golangci.yml
 ```
 
-> Enabled linters and related options are defined in the [.golanci.yml file](https://github.com/clastix/Kamaji/blob/master/.golangci.yml)
+> Enabled linters and related options are defined in the [.golangci.yml file](https://github.com/clastix/kamaji/blob/master/.golangci.yml)
 
 Please, add a new single line at end of any file as the current coding style.
 

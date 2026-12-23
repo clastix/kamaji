@@ -3,7 +3,7 @@ appVersion: latest
 description: Kamaji is the Hosted Control Plane Manager for Kubernetes.
 home: https://github.com/clastix/kamaji
 icon: https://github.com/clastix/kamaji/raw/master/assets/logo-colored.png
-kubeVersion: ">=1.21.0-0"
+kubeVersion: ">=1.33.0-0"
 maintainers:
 - email: dario@tranchitella.eu
   name: Dario Tranchitella
