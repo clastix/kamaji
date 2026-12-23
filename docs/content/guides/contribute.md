@@ -83,7 +83,7 @@ In the context of Kamaji project, we consider the following roles:
 
 * __Contributors__: everyone contributing code, documentation, examples, tests, and participating in feature proposals as well as design discussions.
 
-* __Maintainers__: are responsible for engaging with and assisting contributors to iterate on the contributions until it reaches acceptable quality. Maintainers can decide whether the contributions can be accepted into the project or rejected.
+* __Maintainers__: are responsible for engaging with and assisting contributors to iterate on the contributions until it reaches acceptable quality. Maintainers can decide whether the contributions can be accepted into the project or rejected. The current maintainers are listed in [MAINTAINERS.md](https://github.com/clastix/kamaji/blob/master/MAINTAINERS.md).
 
 ### Release Management
 
