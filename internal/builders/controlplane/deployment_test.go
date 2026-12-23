@@ -759,6 +759,56 @@ var _ = Describe("Controlplane Deployment", func() {
 		})
 	})
 
+	Describe("Kine security context", func() {
+		var (
+			tcp         kamajiv1alpha1.TenantControlPlane
+			podSpec     *corev1.PodSpec
+			kine, chmod = &corev1.SecurityContext{RunAsNonRoot: new(true)}, &corev1.SecurityContext{Privileged: new(false)}
+		)
+
+		BeforeEach(func() {
+			d.DataStore.Spec.Driver = kamajiv1alpha1.KinePostgreSQLDriver
+			d.DataStore.Spec.TLSConfig = &kamajiv1alpha1.TLSConfig{}
+			tcp, podSpec = kamajiv1alpha1.TenantControlPlane{}, &corev1.PodSpec{}
+		})
+
+		expectBuilt := func(wantKine, wantChmod *corev1.SecurityContext) {
+			GinkgoHelper()
+
+			d.setInitContainers(podSpec, tcp)
+			d.setAdditionalContainers(podSpec, tcp)
+			d.setContainers(podSpec, tcp, "192.0.2.1")
+
+			found, index := utilities.HasNamedContainer(podSpec.Containers, "kine")
+			Expect(found).To(BeTrue())
+			Expect(podSpec.Containers[index].SecurityContext).To(Equal(wantKine))
+			found, index = utilities.HasNamedContainer(podSpec.InitContainers, "chmod")
+			Expect(found).To(BeTrue())
+			Expect(podSpec.InitContainers[index].SecurityContext).To(Equal(wantChmod))
+		}
+
+		It("sets the configured ones, and clears them once removed", func() {
+			tcp.Spec.ControlPlane.Deployment.ContainerSecurityContexts = &kamajiv1alpha1.ControlPlaneContainerSecurityContexts{Kine: kine, KineInit: chmod}
+			expectBuilt(kine, chmod)
+			Expect(podSpec.InitContainers[0].SecurityContext).ToNot(BeIdenticalTo(chmod), "shared with the TenantControlPlane spec")
+
+			tcp.Spec.ControlPlane.Deployment.ContainerSecurityContexts.Kine = nil
+			expectBuilt(nil, chmod)
+
+			tcp.Spec.ControlPlane.Deployment.ContainerSecurityContexts = nil
+			expectBuilt(nil, nil)
+		})
+
+		It("keeps the ones of the additional containers unless configured", func() {
+			tcp.Spec.ControlPlane.Deployment.AdditionalContainers = []corev1.Container{{Name: "kine", SecurityContext: kine}}
+			tcp.Spec.ControlPlane.Deployment.AdditionalInitContainers = []corev1.Container{{Name: "chmod", SecurityContext: chmod}}
+			expectBuilt(kine, chmod)
+
+			tcp.Spec.ControlPlane.Deployment.ContainerSecurityContexts = &kamajiv1alpha1.ControlPlaneContainerSecurityContexts{Kine: chmod, KineInit: kine}
+			expectBuilt(chmod, kine)
+		})
+	})
+
 	Describe("component network flags", func() {
 		containerByName := func(spec *corev1.PodSpec, name string) corev1.Container {
 			for _, c := range spec.Containers {

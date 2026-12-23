@@ -273,6 +273,10 @@ type ControlPlaneContainerSecurityContexts struct {
 	ControllerManager *corev1.SecurityContext `json:"controllerManager,omitempty"`
 	// Scheduler defines the security context for the kube-scheduler container.
 	Scheduler *corev1.SecurityContext `json:"scheduler,omitempty"`
+	// Kine defines the security context for the kine container, deployed only when the DataStore driver is not etcd.
+	Kine *corev1.SecurityContext `json:"kine,omitempty"`
+	// KineInit defines the security context for the chmod init container, which prepares the DataStore certificates for kine.
+	KineInit *corev1.SecurityContext `json:"kineInit,omitempty"`
 }
 
 type DeploymentSpec struct {
@@ -509,6 +513,8 @@ type KonnectivityAgentSpec struct {
 	// depend on. Setting requests here promotes the agent to Burstable so it is
 	// scheduled with a guaranteed share of CPU.
 	Resources *corev1.ResourceRequirements `json:"resources,omitempty"`
+	// SecurityContext defines the SecurityContext for the Konnectivity agent container.
+	SecurityContext *corev1.SecurityContext `json:"securityContext,omitempty"`
 }
 
 // KonnectivitySpec defines the spec for Konnectivity.
