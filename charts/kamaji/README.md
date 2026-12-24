@@ -18,7 +18,7 @@ Kamaji is the Hosted Control Plane Manager for Kubernetes.
 
 ## Requirements
 
-Kubernetes: `>=1.21.0-0`
+Kubernetes: `>=1.33.0-0`
 
 | Repository | Name | Version |
 |------------|------|---------|

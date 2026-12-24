@@ -19,7 +19,7 @@ Usage of the said artefacts is not suggested for production use-case due to miss
 
 Edge Release artifacts are published on a monthly basis as part of the open source project.
 Versioning follows the form `{year}.{month}.{incremental}-edge` where incremental refers to the monthly release.
-For example, `26.3.1-edge` is the first edge release shipped in March 2027.
+For example, `26.3.1-edge` is the first edge release shipped in March 2026.
 The full list of edge release artifacts can be found on the Kamaji's GitHub [releases page](https://github.com/clastix/kamaji/releases).
 
 > _Nota Bene_: all edge releases prior to March 2026 used a different pattern (`edge-{year}.{month}.{incremental}`):
@@ -32,9 +32,10 @@ They may also involve breaking changes, of course, we do our best to avoid this.
 
 Edge Releases are generally considered production ready and the project will mark specific releases as _"not recommended"_ if bugs are discovered after release.
 
-| Kamaji      | Management Cluster | Tenant Cluster       |
-|-------------|--------------------|----------------------|
-| 26.3.2-edge | v1.33+             | [v1.30.0 .. v1.35.0] |
+| Kamaji       | Management Cluster | Tenant Cluster       |
+|--------------|--------------------|----------------------|
+| 26.12.4-edge | v1.33+             | [v1.30.0 .. v1.37.0] |
+| 26.3.2-edge  | v1.33+             | [v1.30.0 .. v1.35.0] |
 
 
 Using Edge Release artifacts and reporting bugs helps us ensure a rapid pace of development and is a great way to help maintainers.

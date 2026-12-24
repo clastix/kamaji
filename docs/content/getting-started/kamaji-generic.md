@@ -183,7 +183,7 @@ After a few seconds, check the created resources in the tenants namespace and wh
 kubectl -n ${TENANT_NAMESPACE} get tcp,deploy,pods,svc
 
 NAME                           VERSION   STATUS   CONTROL-PLANE ENDPOINT   KUBECONFIG                   DATASTORE   AGE
-tenantcontrolplane/tenant-00   v1.32.2   Ready    192.168.32.240:6443      tenant-00-admin-kubeconfig   default     2m20s
+tenantcontrolplane/tenant-00   v1.37.0   Ready    192.168.32.240:6443      tenant-00-admin-kubeconfig   default     2m20s
 
 NAME                        READY   UP-TO-DATE   AVAILABLE   AGE
 deployment.apps/tenant-00   3/3     3            3           118s
@@ -226,7 +226,7 @@ spec:
         annotations:
           metallb.io/loadBalancerIPs: 172.18.255.104 # use this address
   kubernetes:
-    version: "v1.30.0"
+    version: "v1.37.0"
     kubelet:
       cgroupfs: systemd
   networkProfile:
@@ -335,17 +335,17 @@ Checking the nodes:
 kubectl --kubeconfig=${TENANT_NAMESPACE}-${TENANT_NAME}.kubeconfig get nodes 
 
 NAME                  STATUS     ROLES    AGE   VERSION
-tenant-00-worker-00   NotReady   <none>   25s   v1.25.0
-tenant-00-worker-01   NotReady   <none>   17s   v1.25.0
-tenant-00-worker-02   NotReady   <none>   9s    v1.25.0
+tenant-00-worker-00   NotReady   <none>   25s   v1.37.0
+tenant-00-worker-01   NotReady   <none>   17s   v1.37.0
+tenant-00-worker-02   NotReady   <none>   9s    v1.37.0
 ```
 
-The cluster needs a [CNI](https://kubernetes.io/docs/concepts/extend-kubernetes/compute-storage-net/network-plugins/) plugin to get the nodes ready. In this guide, we are going to install [calico](https://projectcalico.docs.tigera.io/about/about-calico), but feel free to use one of your taste.
+The cluster needs a [CNI](https://kubernetes.io/docs/concepts/extend-kubernetes/compute-storage-net/network-plugins/) plugin to get the nodes ready. In this guide, we are going to install [calico](https://docs.tigera.io/calico/latest/about/), but feel free to use one of your taste.
 
-Download the latest stable Calico manifest:
+Download the Calico manifest (v3.33.1 at the time of writing, check the [Calico releases](https://github.com/projectcalico/calico/releases) for the latest):
 
 ```bash
-curl https://raw.githubusercontent.com/projectcalico/calico/v3.24.1/manifests/calico.yaml -O
+curl https://raw.githubusercontent.com/projectcalico/calico/v3.33.1/manifests/calico.yaml -O
 ```
 
 Before to apply the Calico manifest, you can customize it as necessary according to your preferences.
@@ -361,9 +361,9 @@ And after a while, nodes will be ready
 ```bash
 kubectl --kubeconfig=${TENANT_NAMESPACE}-${TENANT_NAME}.kubeconfig get nodes 
 NAME                  STATUS   ROLES    AGE     VERSION
-tenant-00-worker-00   Ready    <none>   2m48s   v1.25.0
-tenant-00-worker-01   Ready    <none>   2m40s   v1.25.0
-tenant-00-worker-02   Ready    <none>   2m32s   v1.25.0
+tenant-00-worker-00   Ready    <none>   2m48s   v1.37.0
+tenant-00-worker-01   Ready    <none>   2m40s   v1.37.0
+tenant-00-worker-02   Ready    <none>   2m32s   v1.37.0
 ```
 
 ## Cleanup

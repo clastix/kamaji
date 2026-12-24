@@ -321,20 +321,20 @@ Checking the nodes:
 kubectl --kubeconfig=${TENANT_NAMESPACE}-${TENANT_NAME}.kubeconfig get nodes
 
 NAME               STATUS     ROLES    AGE    VERSION
-tenant-00-000000   NotReady   <none>   112s   v1.25.0
-tenant-00-000002   NotReady   <none>   92s    v1.25.0
-tenant-00-000003   NotReady   <none>   71s    v1.25.0
+tenant-00-000000   NotReady   <none>   112s   v1.37.0
+tenant-00-000002   NotReady   <none>   92s    v1.37.0
+tenant-00-000003   NotReady   <none>   71s    v1.37.0
 ```
 
-The cluster needs a [CNI](https://kubernetes.io/docs/concepts/extend-kubernetes/compute-storage-net/network-plugins/) plugin to get the nodes ready. In this guide, we are going to install [calico](https://projectcalico.docs.tigera.io/about/about-calico), but feel free to use one of your taste.
+The cluster needs a [CNI](https://kubernetes.io/docs/concepts/extend-kubernetes/compute-storage-net/network-plugins/) plugin to get the nodes ready. In this guide, we are going to install [calico](https://docs.tigera.io/calico/latest/about/), but feel free to use one of your taste.
 
-Download the latest stable Calico manifest:
+Download the Calico manifest (v3.33.1 at the time of writing, check the [Calico releases](https://github.com/projectcalico/calico/releases) for the latest):
 
 ```bash
-curl https://raw.githubusercontent.com/projectcalico/calico/v3.24.1/manifests/calico.yaml -O
+curl https://raw.githubusercontent.com/projectcalico/calico/v3.33.1/manifests/calico.yaml -O
 ```
 
-As per [documentation](https://projectcalico.docs.tigera.io/reference/public-cloud/azure), Calico in VXLAN mode is supported on Azure while IPIP packets are blocked by the Azure network fabric. Make sure you edit the manifest above and set the following variables:
+As per [documentation](https://docs.tigera.io/calico/latest/reference/public-cloud/azure), Calico in VXLAN mode is supported on Azure while IPIP packets are blocked by the Azure network fabric. Make sure you edit the manifest above and set the following variables:
 
 - `CLUSTER_TYPE="k8s"`
 - `CALICO_IPV4POOL_IPIP="Never"`
@@ -352,9 +352,9 @@ And after a while, nodes will be ready
 kubectl --kubeconfig=${TENANT_NAMESPACE}-${TENANT_NAME}.kubeconfig get nodes 
 
 NAME               STATUS   ROLES    AGE     VERSION
-tenant-00-000000   Ready    <none>   3m38s   v1.25.0
-tenant-00-000002   Ready    <none>   3m18s   v1.25.0
-tenant-00-000003   Ready    <none>   2m57s   v1.25.0
+tenant-00-000000   Ready    <none>   3m38s   v1.37.0
+tenant-00-000002   Ready    <none>   3m18s   v1.37.0
+tenant-00-000003   Ready    <none>   2m57s   v1.37.0
 ```
 
 ## Cleanup

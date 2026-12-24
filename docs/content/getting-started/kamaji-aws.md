@@ -383,18 +383,18 @@ Checking the nodes in the Tenant Cluster:
 kubectl --kubeconfig=${TENANT_NAMESPACE}-${TENANT_NAME}.kubeconfig get nodes
 
 NAME                STATUS     ROLES    AGE   VERSION
-ip-192-168-153-94   NotReady   <none>   56m   v1.30.2
+ip-192-168-153-94   NotReady   <none>   56m   v1.37.0
 ```
 
-The cluster needs a [CNI](https://kubernetes.io/docs/concepts/extend-kubernetes/compute-storage-net/network-plugins/) plugin to get the nodes ready. In this guide, we are going to install [calico](https://projectcalico.docs.tigera.io/about/about-calico), but feel free to use one of your taste.
+The cluster needs a [CNI](https://kubernetes.io/docs/concepts/extend-kubernetes/compute-storage-net/network-plugins/) plugin to get the nodes ready. In this guide, we are going to install [calico](https://docs.tigera.io/calico/latest/about/), but feel free to use one of your taste.
 
-Download the latest stable Calico manifest:
+Download the Calico manifest (v3.33.1 at the time of writing, check the [Calico releases](https://github.com/projectcalico/calico/releases) for the latest):
 
 ```bash
-curl https://raw.githubusercontent.com/projectcalico/calico/v3.24.1/manifests/calico.yaml -O
+curl https://raw.githubusercontent.com/projectcalico/calico/v3.33.1/manifests/calico.yaml -O
 ```
 
-As per [documentation](https://projectcalico.docs.tigera.io/reference/public-cloud/AWS), Calico in VXLAN mode is supported on AWS while IPIP packets are blocked by the AWS network fabric. Make sure you edit the manifest above and set the following variables:
+As per [documentation](https://docs.tigera.io/calico/latest/reference/public-cloud/aws), Calico in VXLAN mode is supported on AWS while IPIP packets are blocked by the AWS network fabric. Make sure you edit the manifest above and set the following variables:
 
 - `CLUSTER_TYPE="k8s"`
 - `CALICO_IPV4POOL_IPIP="Never"`
@@ -412,7 +412,7 @@ And after a while, nodes will be ready
 kubectl --kubeconfig=${TENANT_NAMESPACE}-${TENANT_NAME}.kubeconfig get nodes 
 
 NAME                STATUS     ROLES    AGE   VERSION
-ip-192-168-153-94   Ready      <none>   59m   v1.30.2
+ip-192-168-153-94   Ready      <none>   59m   v1.37.0
 ```
 
 ## Cleanup

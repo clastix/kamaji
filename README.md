@@ -127,7 +127,7 @@ Since Kamaji is just focusing on the Control Plane a [Kamaji's Cluster API Contr
 
 ### 🏷️ Versioning
 
-Versioning adheres to the [Semantic Versioning](http://semver.org/) principles.
+Kamaji publishes Edge Releases following the `YY.M.N-edge` pattern: see the [versioning policy](https://kamaji.clastix.io/reference/versioning/) for details and the supported Kubernetes versions.
 A full list of the available releases is available in the GitHub repository's [**Release** section](https://github.com/clastix/kamaji/releases).
 
 ### 📄 Documentation
