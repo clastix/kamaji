@@ -148,16 +148,7 @@ Can't make it? Reach out anytime in the [#kamaji](https://kubernetes.slack.com/a
 
 ### 🤝 Contributions
 
-Contributions are highly appreciated and very welcomed!
-
-In case of bugs, please, check if the issue has been already opened by checking the [GitHub Issues](https://github.com/clastix/kamaji/issues) section.
-In case it isn't, you can open a new one: a detailed report will help us to replicate it, assess it, and work on a fix.
-
-You can express your intention in working on the fix on your own.
-The commit messages are checked according to the described [semantics](https://github.com/projectcapsule/capsule/blob/main/CONTRIBUTING.md#semantics).
-Commits are used to generate the changelog, and their author will be referenced in it.
-
-In case of **✨ Feature Requests** please use the [Discussion's Feature Request section](https://github.com/clastix/kamaji/discussions/categories/feature-requests).
+Contributions are very welcome! See [CONTRIBUTING.md](CONTRIBUTING.md) for how to report a bug, request a feature or open a pull request.
 
 ### 📝 License
 
