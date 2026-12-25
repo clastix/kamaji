@@ -17,9 +17,9 @@ Usage of the said artefacts is not suggested for production use-case due to miss
 
 ### Edge Releases
 
-Edge Release artifacts are published on a monthly basis as part of the open source project.
-Versioning follows the form `{year}.{month}.{incremental}-edge` where incremental refers to the monthly release.
-For example, `26.3.1-edge` is the first edge release shipped in March 2026.
+Edge Release artifacts are published every week, on Monday, as part of the open source project.
+Versioning follows the form `{year}.{month}.{week}-edge`, where week is the week of the month.
+For example, `26.12.4-edge` was released in the fourth week of December 2026.
 The full list of edge release artifacts can be found on the Kamaji's GitHub [releases page](https://github.com/clastix/kamaji/releases).
 
 > _Nota Bene_: all edge releases prior to March 2026 used a different pattern (`edge-{year}.{month}.{incremental}`):
