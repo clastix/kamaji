@@ -234,6 +234,9 @@ type SecretReference struct {
 
 const (
 	DataStoreTCPFinalizer = "kamaji.clastix.io/TenantControlPlane"
+	// DataStoreOwnerAnnotation records the namespaced name of the single TenantControlPlane
+	// that has claimed an exclusive or single-tenant DataStore.
+	DataStoreOwnerAnnotation = "kamaji.clastix.io/owner"
 
 	DataStoreConditionValidType           = "kamaji.clastix.io/DataStoreValidation"
 	DataStoreConditionAllowedDeletionType = "kamaji.clastix.io/DataStoreAllowedDeletion"

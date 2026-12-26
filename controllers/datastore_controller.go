@@ -6,6 +6,8 @@ package controllers
 import (
 	"context"
 	"fmt"
+	"slices"
+	"strings"
 
 	corev1 "k8s.io/api/core/v1"
 	k8serrors "k8s.io/apimachinery/pkg/api/errors"
@@ -28,7 +30,8 @@ import (
 )
 
 type DataStore struct {
-	Client client.Client
+	Client    client.Client
+	APIReader client.Reader
 	// TenantControlPlaneTrigger is the channel used to communicate across the controllers:
 	// if a Data Source is updated, we have to be sure that the reconciliation of the certificates content
 	// for each Tenant Control Plane is put in place properly.
@@ -83,13 +86,22 @@ func (r *DataStore) Reconcile(ctx context.Context, request reconcile.Request) (r
 		return reconcile.Result{}, fmt.Errorf("cannot retrieve list of the Tenant Control Plane using the following instance: %w", lErr)
 	}
 
-	tcpSets := sets.NewString()
+	tcpSets := sets.New[string]()
 
 	for _, tcp := range tcpList.Items {
 		tcpSets.Insert(getNamespacedName(tcp.GetNamespace(), tcp.GetName()).String())
 	}
 
-	ds.Status.UsedBy = tcpSets.List()
+	released, releaseErr := r.releaseStaleOwnerAnnotation(ctx, &ds, tcpSets)
+	if releaseErr != nil {
+		return reconcile.Result{}, fmt.Errorf("cannot verify datastore owner claim: %w", releaseErr)
+	}
+
+	if released {
+		return reconcile.Result{}, nil
+	}
+
+	ds.Status.UsedBy = sets.List(tcpSets)
 	// Performing the status update only at the end of the reconciliation loop:
 	// this is performed in defer to avoid duplication of code,
 	// and triggering a reconciliation of depending on TenantControlPlanes only if the update was successful.
@@ -260,29 +272,65 @@ func (r *DataStore) triggerTenantControlPlanes(ctx context.Context, tcpList kama
 	}()
 }
 
-func (r *DataStore) SetupWithManager(mgr controllerruntime.Manager) error {
-	enqueueFn := func(tcp *kamajiv1alpha1.TenantControlPlane, limitingInterface workqueue.TypedRateLimitingInterface[reconcile.Request]) {
-		if dataStoreName := tcp.Status.Storage.DataStoreName; len(dataStoreName) > 0 {
-			limitingInterface.AddRateLimited(reconcile.Request{
-				NamespacedName: k8stypes.NamespacedName{
-					Name: dataStoreName,
-				},
-			})
+func (r *DataStore) releaseStaleOwnerAnnotation(ctx context.Context, ds *kamajiv1alpha1.DataStore, usedBy sets.Set[string]) (bool, error) {
+	owner, ok := ds.Annotations[kamajiv1alpha1.DataStoreOwnerAnnotation]
+	if !ok || usedBy.Has(owner) {
+		return false, nil
+	}
+
+	if owner != "" {
+		ns, name, valid := strings.Cut(owner, "/")
+		if valid {
+			reader := r.APIReader
+			if reader == nil {
+				reader = r.Client
+			}
+
+			var ownerTCP kamajiv1alpha1.TenantControlPlane
+			err := reader.Get(ctx, k8stypes.NamespacedName{Namespace: ns, Name: name}, &ownerTCP)
+			if err != nil && !k8serrors.IsNotFound(err) {
+				return false, err
+			}
+
+			if err == nil && slices.Contains(ownerTCP.ReferencedDataStores(), ds.GetName()) {
+				return false, nil
+			}
 		}
 	}
+
+	delete(ds.Annotations, kamajiv1alpha1.DataStoreOwnerAnnotation)
+
+	if err := r.Client.Update(ctx, ds); err != nil {
+		return false, err
+	}
+
+	return true, nil
+}
+
+func enqueueDataStoreRequests(tcp *kamajiv1alpha1.TenantControlPlane, limitingInterface workqueue.TypedRateLimitingInterface[reconcile.Request]) {
+	for _, dataStoreName := range tcp.ReferencedDataStores() {
+		limitingInterface.AddRateLimited(reconcile.Request{
+			NamespacedName: k8stypes.NamespacedName{
+				Name: dataStoreName,
+			},
+		})
+	}
+}
+
+func (r *DataStore) SetupWithManager(mgr controllerruntime.Manager) error {
 	//nolint:forcetypeassert
 	return controllerruntime.NewControllerManagedBy(mgr).
 		For(&kamajiv1alpha1.DataStore{}).
 		Watches(&kamajiv1alpha1.TenantControlPlane{}, handler.Funcs{
 			CreateFunc: func(_ context.Context, createEvent event.TypedCreateEvent[client.Object], w workqueue.TypedRateLimitingInterface[reconcile.Request]) {
-				enqueueFn(createEvent.Object.(*kamajiv1alpha1.TenantControlPlane), w)
+				enqueueDataStoreRequests(createEvent.Object.(*kamajiv1alpha1.TenantControlPlane), w)
 			},
 			UpdateFunc: func(_ context.Context, updateEvent event.TypedUpdateEvent[client.Object], w workqueue.TypedRateLimitingInterface[reconcile.Request]) {
-				enqueueFn(updateEvent.ObjectOld.(*kamajiv1alpha1.TenantControlPlane), w)
-				enqueueFn(updateEvent.ObjectNew.(*kamajiv1alpha1.TenantControlPlane), w)
+				enqueueDataStoreRequests(updateEvent.ObjectOld.(*kamajiv1alpha1.TenantControlPlane), w)
+				enqueueDataStoreRequests(updateEvent.ObjectNew.(*kamajiv1alpha1.TenantControlPlane), w)
 			},
 			DeleteFunc: func(_ context.Context, deleteEvent event.TypedDeleteEvent[client.Object], w workqueue.TypedRateLimitingInterface[reconcile.Request]) {
-				enqueueFn(deleteEvent.Object.(*kamajiv1alpha1.TenantControlPlane), w)
+				enqueueDataStoreRequests(deleteEvent.Object.(*kamajiv1alpha1.TenantControlPlane), w)
 			},
 		}).
 		Watches(&corev1.Secret{}, handler.EnqueueRequestsFromMapFunc(func(ctx context.Context, object client.Object) []reconcile.Request {
