@@ -173,6 +173,13 @@ func (r *KubeconfigResource) mutate(ctx context.Context, tenantControlPlane *kam
 			return err
 		}
 
+		desiredServer, err := kubeadm.ServerForKubeconfig(r.KubeConfigFileName, config)
+		if err != nil {
+			logger.Error(err, "cannot determine the API server the kubeconfig must point to")
+
+			return err
+		}
+
 		r.resource.SetLabels(utilities.MergeMaps(
 			r.resource.GetLabels(),
 			utilities.KamajiLabels(tenantControlPlane.GetName(), r.GetName()),
@@ -195,7 +202,11 @@ func (r *KubeconfigResource) mutate(ctx context.Context, tenantControlPlane *kam
 		shouldCreate = shouldCreate || len(r.resource.Data[r.KubeConfigFileName]) == 0 // Missing kubeconfig file, must be generated
 		shouldCreate = shouldCreate || !kubeadm.IsKubeconfigCAValid(r.resource.Data[r.KubeConfigFileName], caCertificatesSecret.Data[kubeadmconstants.CACertName])
 		shouldCreate = shouldCreate || !kubeadm.IsKubeconfigValid(r.resource.Data[r.KubeConfigFileName], r.CertExpirationThreshold) // invalid kubeconfig, or expired client certificate
-		shouldCreate = shouldCreate || status.Checksum != checksum || len(r.resource.UID) == 0                                      // Wrong checksum
+		// The address of the API server is not covered by the checksum: admin.conf and super-admin.conf
+		// share both the Secret and the status slot, so the first one to be rewritten stamps a checksum
+		// the second one considers up to date. Comparing the published server catches the stale one.
+		shouldCreate = shouldCreate || !kubeadm.IsKubeconfigServerValid(r.resource.Data[r.KubeConfigFileName], desiredServer) // stale API server address
+		shouldCreate = shouldCreate || status.Checksum != checksum || len(r.resource.UID) == 0                                // Wrong checksum
 
 		shouldRotate := utilities.IsRotationRequested(r.resource)
 

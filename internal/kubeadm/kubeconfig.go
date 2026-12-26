@@ -12,6 +12,7 @@ import (
 
 	kubeadmconstants "k8s.io/kubernetes/cmd/kubeadm/app/constants"
 	"k8s.io/kubernetes/cmd/kubeadm/app/phases/kubeconfig"
+	kubeadmutil "k8s.io/kubernetes/cmd/kubeadm/app/util"
 
 	"github.com/clastix/kamaji/internal/crypto"
 	"github.com/clastix/kamaji/internal/utilities"
@@ -85,6 +86,44 @@ func kubeconfigIdentity(kubeconfigName string) (clientName string, organizations
 	default:
 		return "", nil, false, fmt.Errorf("unsupported kubeconfig file %q", kubeconfigName)
 	}
+}
+
+// ServerForKubeconfig returns the API server URL the given kubeconfig file must point to.
+// It performs the same endpoint selection as createKubeconfig, so the address used to detect a
+// stale kubeconfig can never drift from the one that would be generated.
+func ServerForKubeconfig(kubeconfigName string, config *Configuration) (string, error) {
+	_, _, localEndpoint, err := kubeconfigIdentity(kubeconfigName)
+	if err != nil {
+		return "", err
+	}
+
+	initConfiguration := config.InitConfiguration
+	if localEndpoint {
+		// Without a control plane endpoint, kubeadm uses the local API endpoint.
+		initConfiguration.ControlPlaneEndpoint = ""
+	}
+
+	return kubeadmutil.GetControlPlaneEndpoint(initConfiguration.ControlPlaneEndpoint, &initConfiguration.LocalAPIEndpoint)
+}
+
+// IsKubeconfigServerValid reports whether the given kubeconfig content points to the expected API server.
+func IsKubeconfigServerValid(in []byte, server string) bool {
+	if len(server) == 0 {
+		return false
+	}
+
+	kc, err := utilities.DecodeKubeconfigYAML(in)
+	if err != nil || len(kc.Clusters) == 0 {
+		return false
+	}
+
+	for _, cluster := range kc.Clusters {
+		if cluster.Cluster.Server != server {
+			return false
+		}
+	}
+
+	return true
 }
 
 func IsKubeconfigCAValid(in, caCrt []byte) bool {

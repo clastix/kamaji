@@ -7,17 +7,22 @@ import (
 	"context"
 	"testing"
 
+	"github.com/stretchr/testify/require"
 	corev1 "k8s.io/api/core/v1"
 	apiextensionsv1 "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/client-go/tools/clientcmd"
+	clientcmdapi "k8s.io/client-go/tools/clientcmd/api"
 	clientcmdapiv1 "k8s.io/client-go/tools/clientcmd/api/v1"
+	bootstrapapi "k8s.io/cluster-bootstrap/token/api"
 	kubeadmconstants "k8s.io/kubernetes/cmd/kubeadm/app/constants"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 	"sigs.k8s.io/yaml"
 
 	"github.com/clastix/kamaji/api/v1alpha1"
 	"github.com/clastix/kamaji/internal/kubeadm"
+	"github.com/clastix/kamaji/internal/utilities"
 )
 
 // kubeadmUtilsTestScheme returns a scheme that knows the types used by
@@ -137,4 +142,71 @@ func TestGetKubeadmManifestDepsCoreDNSImageTag(t *testing.T) {
 	if opts.Tag != "v1.11.0" {
 		t.Errorf("expected CoreDNSOptions.Tag to be %q, got %q (custom ImageTag was dropped)", "v1.11.0", opts.Tag)
 	}
+}
+
+// clusterInfoForServer builds the tenant cluster-info ConfigMap the way the bootstrap token phase
+// publishes it: a kubeconfig whose only cluster points at the given API server.
+func clusterInfoForServer(t *testing.T, server string) *corev1.ConfigMap {
+	t.Helper()
+
+	bootstrapConfig := &clientcmdapi.Config{
+		Clusters: map[string]*clientcmdapi.Cluster{
+			"": {
+				Server:                   server,
+				CertificateAuthorityData: []byte("test-ca"),
+			},
+		},
+	}
+
+	raw, err := clientcmd.Write(*bootstrapConfig)
+	require.NoError(t, err)
+
+	return &corev1.ConfigMap{
+		ObjectMeta: metav1.ObjectMeta{Name: bootstrapapi.ConfigMapClusterInfo, Namespace: metav1.NamespacePublic},
+		Data:       map[string]string{bootstrapapi.KubeConfigKey: string(raw)},
+	}
+}
+
+// TestClusterInfoOutdated validates the gate of the bootstrap token phase. The checksum it compares
+// against the status is computed from the very same ConfigMap, hence it can never detect that the
+// control plane endpoint changed: without validating the published API server a tenant keeps
+// bootstrapping against an address the control plane no longer uses.
+func TestClusterInfoOutdated(t *testing.T) {
+	const (
+		currentServer = "https://10.0.0.1:6443"
+		staleServer   = "https://10.0.0.9:6443"
+	)
+
+	current := clusterInfoForServer(t, currentServer)
+	stale := clusterInfoForServer(t, staleServer)
+
+	t.Run("up to date", func(t *testing.T) {
+		checksum, outdated := clusterInfoOutdated(current, utilities.CalculateMapChecksum(current.Data), currentServer)
+
+		require.False(t, outdated)
+		require.Equal(t, utilities.CalculateMapChecksum(current.Data), checksum)
+	})
+
+	t.Run("endpoint changed", func(t *testing.T) {
+		// The stored checksum matches the live ConfigMap, only the published API server is stale:
+		// the state a tenant is left in after an advertise address change.
+		checksum, outdated := clusterInfoOutdated(stale, utilities.CalculateMapChecksum(stale.Data), currentServer)
+
+		require.True(t, outdated, "a cluster-info advertising a previous endpoint must be rewritten")
+		require.Equal(t, utilities.CalculateMapChecksum(stale.Data), checksum)
+	})
+
+	t.Run("content drift", func(t *testing.T) {
+		_, outdated := clusterInfoOutdated(current, "an-older-checksum", currentServer)
+
+		require.True(t, outdated)
+	})
+
+	t.Run("missing kubeconfig", func(t *testing.T) {
+		empty := &corev1.ConfigMap{}
+
+		_, outdated := clusterInfoOutdated(empty, utilities.CalculateMapChecksum(empty.Data), currentServer)
+
+		require.True(t, outdated)
+	})
 }
