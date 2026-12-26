@@ -1,0 +1,11 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Feature request
+    url: https://github.com/clastix/kamaji/discussions/categories/feature-requests
+    about: Share the idea here first
+  - name: Question
+    url: https://github.com/clastix/kamaji/discussions/categories/questions
+    about: "Ask here, or in #kamaji on the Kubernetes Slack"
+  - name: Security vulnerability
+    url: https://github.com/clastix/kamaji/security/advisories/new
+    about: Please don't open a public issue
