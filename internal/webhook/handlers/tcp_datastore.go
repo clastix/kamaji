@@ -27,7 +27,9 @@ func (t TenantControlPlaneDataStore) OnCreate(object runtime.Object) AdmissionRe
 		tcp := object.(*kamajiv1alpha1.TenantControlPlane) //nolint:forcetypeassert
 
 		if tcp.Spec.DataStore != "" {
-			return nil, t.check(ctx, tcp.Spec.DataStore)
+			if err := t.check(ctx, tcp.Spec.DataStore); err != nil {
+				return nil, err
+			}
 		}
 
 		return nil, t.checkDataStoreOverrides(ctx, tcp)
