@@ -65,6 +65,7 @@ body:
         - MySQL
         - PostgreSQL
         - NATS
+        - Irrelevant
     validations:
       required: true
   - type: textarea
