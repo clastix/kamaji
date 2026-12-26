@@ -70,6 +70,7 @@ Clastix Labs no longer provides release artifacts following its own semantic ver
 ### Concepts
 
 - [Concepts](https://github.com/clastix/kamaji/blob/master/docs/content/concepts/index.md): Core ideas and architecture
+- [Threat Model](https://github.com/clastix/kamaji/blob/master/docs/content/concepts/threat-model.md): Who Kamaji trusts, what it protects, and which reports are security vulnerabilities
 
 ### Cluster API Support
 

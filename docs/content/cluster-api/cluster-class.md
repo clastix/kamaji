@@ -261,6 +261,7 @@ variables:
         dataStoreName:
           type: string
           description: "Datastore name for etcd"
+          enum: ["default", "etcd"]  # the DataStores users are allowed to pick
           default: "default"
         network:
           type: object
@@ -273,6 +274,11 @@ variables:
               type: string
               description: "Pre-assigned VIP address"
 ```
+
+!!! warning "Variables are your security boundary"
+    Kamaji APIs are meant for administrators: users creating `Cluster` objects only control what the `ClusterClass` variables let them set.
+    Constrain every variable, for example with `enum`, and don't expose sensitive fields such as `dataStoreOverrides`, `extraArgs`, or extra containers and volumes.
+    See the [Threat Model](../concepts/threat-model.md#with-cluster-api-clusterclass).
 
 **Machine Resource Variables:**
 ```yaml
