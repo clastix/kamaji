@@ -23,6 +23,9 @@ Kamaji is an open source Kubernetes Operator that transforms any Kubernetes clus
 - **Strong Isolation:**  
   There is no communication between different Tenant Clusters. Each cluster is fully isolated at the control plane and data store level.
 
+- **Administrator APIs:**  
+  Kamaji APIs are meant for the administrators of the Management Cluster, who are trusted. Tenant Cluster users are not, and are isolated from the infrastructure. See the [Threat Model](threat-model.md).
+
 - **Declarative Operations:**  
   Kamaji leverages Kubernetes Custom Resource Definitions (CRDs) to provide a fully declarative approach to managing control planes, datastores, and other resources.
 
@@ -53,5 +56,6 @@ Explore the following concepts to understand how Kamaji works under the hood:
 - [Datastore](datastore.md)
 - [Tenant Worker Nodes](tenant-worker-nodes.md)
 - [Konnectivity](konnectivity.md)
+- [Threat Model](threat-model.md)
 
 Kamaji’s architecture is designed for flexibility, scalability, and operational simplicity, making it an ideal solution for organizations managing multiple Kubernetes clusters at scale.

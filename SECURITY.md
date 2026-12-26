@@ -32,15 +32,18 @@ For stable releases, contact [CLASTIX support](https://clastix.io/support/).
 
 ## Scope
 
-We treat write access to a `TenantControlPlane` as untrusted. It should give control of that tenant and nothing more.
+Kamaji APIs (`TenantControlPlane`, `DataStore`, `KubeconfigGenerator`) are for administrators of the management cluster,
+and Kamaji trusts whoever can write them. Tenant cluster users aren't trusted.
+See the [threat model](https://kamaji.clastix.io/concepts/threat-model/).
 
 In scope:
 
-- a tenant reaches the data or credentials of another tenant
-- a tenant gets access to the management cluster
-- write access to a `TenantControlPlane` gives more than control of that tenant
+- a tenant cluster user reaches the data or credentials of another tenant
+- a tenant cluster user, worker node or workload gets access to the management cluster
 
 Out of scope:
 
+- attacks that need write access to a Kamaji API, or to the Cluster API objects turned into them
 - attacks that need admin access to the management cluster
+- network access from Tenant Control Plane Pods that `NetworkPolicy` objects should block
 - bugs in Kubernetes, etcd or kine themselves: report them to those projects
