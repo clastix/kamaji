@@ -1,0 +1,87 @@
+name: Bug report
+description: Something in Kamaji doesn't work as expected
+labels:
+  - bug
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Please check the open and recently closed [issues](https://github.com/clastix/kamaji/issues?q=is%3Aissue) first.
+
+        **Remove secrets before you paste anything:** passwords, tokens, private keys and kubeconfigs.
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened?
+      description: Include the error message, if there is one.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What did you expect?
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Install Kamaji with ...
+        2. Create a TenantControlPlane with ...
+        3. See ...
+    validations:
+      required: true
+  - type: input
+    id: kamaji-version
+    attributes:
+      label: Kamaji version
+      description: The image tag of the Kamaji controller. If it's `latest`, add the commit or the install date.
+      placeholder: 26.12.4-edge
+    validations:
+      required: true
+  - type: input
+    id: management-version
+    attributes:
+      label: Management cluster Kubernetes version
+      placeholder: v1.37.0
+    validations:
+      required: true
+  - type: input
+    id: tenant-version
+    attributes:
+      label: Tenant cluster Kubernetes version
+      description: The value of `spec.kubernetes.version` in the `TenantControlPlane`.
+      placeholder: v1.37.0
+    validations:
+      required: true
+  - type: dropdown
+    id: datastore-driver
+    attributes:
+      label: Datastore driver
+      description: The value of `spec.driver` in the `DataStore`.
+      options:
+        - etcd
+        - MySQL
+        - PostgreSQL
+        - NATS
+    validations:
+      required: true
+  - type: textarea
+    id: manifest
+    attributes:
+      label: TenantControlPlane manifest
+      description: Remove secrets first.
+      render: yaml
+  - type: textarea
+    id: logs
+    attributes:
+      label: Controller logs
+      description: The lines around the error. Remove secrets first.
+      render: text
+  - type: input
+    id: infrastructure
+    attributes:
+      label: Infrastructure provider
+      description: Where the management cluster and the worker nodes run.
+      placeholder: AWS, Azure, KubeVirt, bare metal, kind
