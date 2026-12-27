@@ -5,9 +5,10 @@ package controllers
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
-	"strings"
+	"time"
 
 	corev1 "k8s.io/api/core/v1"
 	k8serrors "k8s.io/apimachinery/pkg/api/errors"
@@ -28,6 +29,8 @@ import (
 	kamajiv1alpha1 "github.com/clastix/kamaji/api/v1alpha1"
 	"github.com/clastix/kamaji/controllers/utils"
 )
+
+var errStaleCache = errors.New("the DataStore is used by the Tenant Control Plane claiming it, waiting for the cache")
 
 type DataStore struct {
 	Client    client.Client
@@ -92,15 +95,24 @@ func (r *DataStore) Reconcile(ctx context.Context, request reconcile.Request) (r
 		tcpSets.Insert(getNamespacedName(tcp.GetNamespace(), tcp.GetName()).String())
 	}
 
-	released, releaseErr := r.releaseStaleOwnerAnnotation(ctx, &ds, tcpSets)
-	if releaseErr != nil {
-		return reconcile.Result{}, fmt.Errorf("cannot verify datastore owner claim: %w", releaseErr)
+	stale, claimErr := r.isClaimStale(ctx, &ds, tcpSets)
+	if claimErr != nil {
+		if errors.Is(claimErr, errStaleCache) {
+			logger.Info(claimErr.Error())
+
+			return reconcile.Result{RequeueAfter: time.Second}, nil
+		}
+
+		return reconcile.Result{}, claimErr
 	}
 
-	if released {
-		return reconcile.Result{}, nil
-	}
+	if stale {
+		logger.Info("releasing the claim, the Tenant Control Plane has been deleted")
 
+		ds.Status.ClaimedBy = nil
+	}
+	// The status updates below replace the whole status, but can't drop a claim set in the meantime:
+	// they carry the resource version, and would fail with a conflict.
 	ds.Status.UsedBy = sets.List(tcpSets)
 	// Performing the status update only at the end of the reconciliation loop:
 	// this is performed in defer to avoid duplication of code,
@@ -272,39 +284,31 @@ func (r *DataStore) triggerTenantControlPlanes(ctx context.Context, tcpList kama
 	}()
 }
 
-func (r *DataStore) releaseStaleOwnerAnnotation(ctx context.Context, ds *kamajiv1alpha1.DataStore, usedBy sets.Set[string]) (bool, error) {
-	owner, ok := ds.Annotations[kamajiv1alpha1.DataStoreOwnerAnnotation]
-	if !ok || usedBy.Has(owner) {
+// isClaimStale returns true once the Tenant Control Plane holding the claim is gone, along with its finalizer.
+// As long as it exists it keeps the claim, even when it doesn't refer to the DataStore anymore,
+// since its user is still there, with the root role in the case of an exclusive etcd.
+//
+// It returns errStaleCache if the owner is using the DataStore, although the cache is not aware of it yet.
+func (r *DataStore) isClaimStale(ctx context.Context, ds *kamajiv1alpha1.DataStore, usedBy sets.Set[string]) (bool, error) {
+	claim := ds.Status.ClaimedBy
+	if claim == nil || usedBy.Has(getNamespacedName(claim.Namespace, claim.Name).String()) {
 		return false, nil
 	}
 
-	if owner != "" {
-		ns, name, valid := strings.Cut(owner, "/")
-		if valid {
-			reader := r.APIReader
-			if reader == nil {
-				reader = r.Client
-			}
-
-			var ownerTCP kamajiv1alpha1.TenantControlPlane
-			err := reader.Get(ctx, k8stypes.NamespacedName{Namespace: ns, Name: name}, &ownerTCP)
-			if err != nil && !k8serrors.IsNotFound(err) {
-				return false, err
-			}
-
-			if err == nil && slices.Contains(ownerTCP.ReferencedDataStores(), ds.GetName()) {
-				return false, nil
-			}
+	var owner kamajiv1alpha1.TenantControlPlane
+	if err := r.APIReader.Get(ctx, getNamespacedName(claim.Namespace, claim.Name), &owner); err != nil {
+		if k8serrors.IsNotFound(err) {
+			return true, nil
 		}
+
+		return false, fmt.Errorf("cannot retrieve the Tenant Control Plane claiming the DataStore: %w", err)
 	}
 
-	delete(ds.Annotations, kamajiv1alpha1.DataStoreOwnerAnnotation)
-
-	if err := r.Client.Update(ctx, ds); err != nil {
-		return false, err
+	if slices.Contains(owner.ReferencedDataStores(), ds.GetName()) {
+		return false, errStaleCache
 	}
 
-	return true, nil
+	return false, nil
 }
 
 func enqueueDataStoreRequests(tcp *kamajiv1alpha1.TenantControlPlane, limitingInterface workqueue.TypedRateLimitingInterface[reconcile.Request]) {
@@ -314,6 +318,23 @@ func enqueueDataStoreRequests(tcp *kamajiv1alpha1.TenantControlPlane, limitingIn
 				Name: dataStoreName,
 			},
 		})
+	}
+}
+
+// enqueueClaimedDataStores enqueues the DataStores claimed by the given Tenant Control Plane:
+// it could have stopped referring to these before its deletion, and the claim must be released.
+func (r *DataStore) enqueueClaimedDataStores(ctx context.Context, tcp *kamajiv1alpha1.TenantControlPlane, limitingInterface workqueue.TypedRateLimitingInterface[reconcile.Request]) {
+	var dsList kamajiv1alpha1.DataStoreList
+	if err := r.Client.List(ctx, &dsList); err != nil {
+		log.FromContext(ctx).Error(err, "cannot list the DataStores claimed by the deleted Tenant Control Plane")
+
+		return
+	}
+
+	for _, ds := range dsList.Items {
+		if ds.Status.ClaimedBy.IsHeldBy(tcp) {
+			limitingInterface.AddRateLimited(reconcile.Request{NamespacedName: k8stypes.NamespacedName{Name: ds.GetName()}})
+		}
 	}
 }
 
@@ -329,8 +350,10 @@ func (r *DataStore) SetupWithManager(mgr controllerruntime.Manager) error {
 				enqueueDataStoreRequests(updateEvent.ObjectOld.(*kamajiv1alpha1.TenantControlPlane), w)
 				enqueueDataStoreRequests(updateEvent.ObjectNew.(*kamajiv1alpha1.TenantControlPlane), w)
 			},
-			DeleteFunc: func(_ context.Context, deleteEvent event.TypedDeleteEvent[client.Object], w workqueue.TypedRateLimitingInterface[reconcile.Request]) {
-				enqueueDataStoreRequests(deleteEvent.Object.(*kamajiv1alpha1.TenantControlPlane), w)
+			DeleteFunc: func(ctx context.Context, deleteEvent event.TypedDeleteEvent[client.Object], w workqueue.TypedRateLimitingInterface[reconcile.Request]) {
+				tcp := deleteEvent.Object.(*kamajiv1alpha1.TenantControlPlane)
+				enqueueDataStoreRequests(tcp, w)
+				r.enqueueClaimedDataStores(ctx, tcp, w)
 			},
 		}).
 		Watches(&corev1.Secret{}, handler.EnqueueRequestsFromMapFunc(func(ctx context.Context, object client.Object) []reconcile.Request {

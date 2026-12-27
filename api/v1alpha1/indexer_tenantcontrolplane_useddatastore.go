@@ -12,6 +12,8 @@ import (
 )
 
 const (
+	// TenantControlPlaneUsedDataStoreKey matches every DataStore returned by ReferencedDataStores,
+	// not only the one in the status: the key is kept for compatibility.
 	TenantControlPlaneUsedDataStoreKey = "status.storage.dataStoreName"
 )
 

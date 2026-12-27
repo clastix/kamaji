@@ -274,7 +274,113 @@ func TestEnqueueDataStoreRequestsIncludesSpecAndOverrides(t *testing.T) {
 	}
 }
 
-func TestDataStoreReconcileOwnerAnnotationLifecycle(t *testing.T) {
+func TestDataStoreReconcileClaim(t *testing.T) {
+	t.Parallel()
+
+	const name = "exclusive-etcd"
+
+	claim := &kamajiv1alpha1.DataStoreClaim{Namespace: "default", Name: "tenant-a"}
+	using := &kamajiv1alpha1.TenantControlPlane{
+		ObjectMeta: metav1.ObjectMeta{Namespace: "default", Name: "tenant-a"},
+		Spec: kamajiv1alpha1.TenantControlPlaneSpec{
+			DataStore:          "shared-etcd",
+			DataStoreOverrides: []kamajiv1alpha1.DataStoreOverride{{Resource: "/events", DataStore: name}},
+		},
+	}
+	movedAway := &kamajiv1alpha1.TenantControlPlane{
+		ObjectMeta: metav1.ObjectMeta{Namespace: "default", Name: "tenant-a"},
+		Spec:       kamajiv1alpha1.TenantControlPlaneSpec{DataStore: "shared-etcd"},
+	}
+
+	tests := []struct {
+		name         string
+		cached, live *kamajiv1alpha1.TenantControlPlane
+		terminating  bool
+		wantClaim    bool
+		wantRequeue  bool
+	}{
+		{name: "kept while in use", cached: using, live: using, wantClaim: true},
+		{name: "kept when the owner moved away", cached: movedAway, live: movedAway, wantClaim: true},
+		{name: "released once the owner is deleted"},
+		{name: "cache is not aware of the owner", live: using, wantClaim: true, wantRequeue: true},
+		{name: "cache is not aware of the owner, terminating", live: using, terminating: true, wantClaim: true, wantRequeue: true},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			scheme := runtime.NewScheme()
+			if err := kamajiv1alpha1.AddToScheme(scheme); err != nil {
+				t.Fatalf("failed adding kamaji scheme: %v", err)
+			}
+
+			ds := &kamajiv1alpha1.DataStore{
+				ObjectMeta: metav1.ObjectMeta{Name: name, Generation: 1, Finalizers: []string{kamajiv1alpha1.DataStoreTCPFinalizer}},
+				Spec:       kamajiv1alpha1.DataStoreSpec{Driver: kamajiv1alpha1.KinePostgreSQLDriver},
+				Status: kamajiv1alpha1.DataStoreStatus{
+					UsedBy:    []string{"default/previous"},
+					ClaimedBy: claim,
+					Conditions: []metav1.Condition{{
+						Type:   kamajiv1alpha1.DataStoreConditionValidType,
+						Status: metav1.ConditionTrue,
+						Reason: "DataStoreIsValid",
+					}},
+				},
+			}
+			if tt.terminating {
+				ds.DeletionTimestamp = &metav1.Time{Time: time.Now()}
+			}
+
+			indexer := &kamajiv1alpha1.TenantControlPlaneStatusDataStore{}
+			cached := fake.NewClientBuilder().
+				WithScheme(scheme).
+				WithObjects(ds).
+				WithStatusSubresource(ds).
+				WithIndex(indexer.Object(), indexer.Field(), indexer.ExtractValue())
+			live := fake.NewClientBuilder().WithScheme(scheme)
+
+			if tt.cached != nil {
+				cached = cached.WithObjects(tt.cached.DeepCopy())
+			}
+
+			if tt.live != nil {
+				live = live.WithObjects(tt.live.DeepCopy())
+			}
+
+			cl := cached.Build()
+			r := &DataStore{Client: cl, APIReader: live.Build(), TenantControlPlaneTrigger: make(chan event.GenericEvent, 1)}
+
+			res, err := r.Reconcile(t.Context(), ctrl.Request{NamespacedName: types.NamespacedName{Name: name}})
+			if err != nil {
+				t.Fatalf("Reconcile returned error: %v", err)
+			}
+
+			if got := res.RequeueAfter > 0; got != tt.wantRequeue {
+				t.Fatalf("expected requeue %v, got %+v", tt.wantRequeue, res)
+			}
+
+			var got kamajiv1alpha1.DataStore
+			if err := cl.Get(t.Context(), types.NamespacedName{Name: name}, &got); err != nil {
+				t.Fatalf("failed getting DataStore: %v", err)
+			}
+
+			if (got.Status.ClaimedBy != nil) != tt.wantClaim {
+				t.Fatalf("expected claim %v, got %+v", tt.wantClaim, got.Status.ClaimedBy)
+			}
+
+			if !controllerutil.ContainsFinalizer(&got, kamajiv1alpha1.DataStoreTCPFinalizer) {
+				t.Fatal("expected the finalizer to be kept")
+			}
+			// With an outdated cache nothing must be published.
+			if tt.wantRequeue && !slices.Equal(got.Status.UsedBy, []string{"default/previous"}) {
+				t.Fatalf("expected usedBy to be left untouched, got %v", got.Status.UsedBy)
+			}
+		})
+	}
+}
+
+func TestEnqueueClaimedDataStores(t *testing.T) {
 	t.Parallel()
 
 	scheme := runtime.NewScheme()
@@ -282,102 +388,20 @@ func TestDataStoreReconcileOwnerAnnotationLifecycle(t *testing.T) {
 		t.Fatalf("failed adding kamaji scheme: %v", err)
 	}
 
-	t.Run("releases owner annotation when owning tenant is deleted", func(t *testing.T) {
-		t.Parallel()
+	newDS := func(name string, claim *kamajiv1alpha1.DataStoreClaim) *kamajiv1alpha1.DataStore {
+		return &kamajiv1alpha1.DataStore{ObjectMeta: metav1.ObjectMeta{Name: name}, Status: kamajiv1alpha1.DataStoreStatus{ClaimedBy: claim}}
+	}
 
-		ds := &kamajiv1alpha1.DataStore{
-			ObjectMeta: metav1.ObjectMeta{
-				Name:       "exclusive-etcd",
-				Generation: 1,
-				Finalizers: []string{kamajiv1alpha1.DataStoreTCPFinalizer},
-				Annotations: map[string]string{
-					kamajiv1alpha1.DataStoreOwnerAnnotation: "default/tenant-a",
-				},
-			},
-			Spec: kamajiv1alpha1.DataStoreSpec{Driver: kamajiv1alpha1.KinePostgreSQLDriver},
-		}
+	r := &DataStore{Client: fake.NewClientBuilder().WithScheme(scheme).WithObjects(
+		newDS("mine", &kamajiv1alpha1.DataStoreClaim{Namespace: "default", Name: "tenant-a"}),
+		newDS("other", &kamajiv1alpha1.DataStoreClaim{Namespace: "other", Name: "tenant-a"}),
+		newDS("shared", nil),
+	).Build()}
+	queue := &recordingQueue{}
 
-		indexer := &kamajiv1alpha1.TenantControlPlaneStatusDataStore{}
-		cl := fake.NewClientBuilder().
-			WithScheme(scheme).
-			WithObjects(ds).
-			WithStatusSubresource(ds).
-			WithIndex(indexer.Object(), indexer.Field(), indexer.ExtractValue()).
-			Build()
+	r.enqueueClaimedDataStores(t.Context(), &kamajiv1alpha1.TenantControlPlane{ObjectMeta: metav1.ObjectMeta{Namespace: "default", Name: "tenant-a"}}, queue)
 
-		r := &DataStore{Client: cl, APIReader: cl}
-		if _, err := r.Reconcile(t.Context(), ctrl.Request{NamespacedName: types.NamespacedName{Name: "exclusive-etcd"}}); err != nil {
-			t.Fatalf("Reconcile returned error: %v", err)
-		}
-
-		var got kamajiv1alpha1.DataStore
-		if err := cl.Get(t.Context(), types.NamespacedName{Name: "exclusive-etcd"}, &got); err != nil {
-			t.Fatalf("failed getting DataStore: %v", err)
-		}
-
-		if _, exists := got.Annotations[kamajiv1alpha1.DataStoreOwnerAnnotation]; exists {
-			t.Fatalf("expected owner annotation to be cleared, got %v", got.Annotations)
-		}
-	})
-
-	t.Run("preserves owner annotation when APIReader confirms owner still references datastore", func(t *testing.T) {
-		t.Parallel()
-
-		ds := &kamajiv1alpha1.DataStore{
-			ObjectMeta: metav1.ObjectMeta{
-				Name:       "exclusive-etcd",
-				Generation: 1,
-				Finalizers: []string{kamajiv1alpha1.DataStoreTCPFinalizer},
-				Annotations: map[string]string{
-					kamajiv1alpha1.DataStoreOwnerAnnotation: "default/tenant-a",
-				},
-			},
-			Spec: kamajiv1alpha1.DataStoreSpec{Driver: kamajiv1alpha1.KinePostgreSQLDriver},
-			Status: kamajiv1alpha1.DataStoreStatus{
-				Conditions: []metav1.Condition{{
-					Type:   kamajiv1alpha1.DataStoreConditionValidType,
-					Status: metav1.ConditionTrue,
-					Reason: "DataStoreIsValid",
-				}},
-			},
-		}
-
-		ownerTCP := &kamajiv1alpha1.TenantControlPlane{
-			ObjectMeta: metav1.ObjectMeta{Namespace: "default", Name: "tenant-a"},
-			Spec: kamajiv1alpha1.TenantControlPlaneSpec{
-				DataStore: "shared-etcd",
-				DataStoreOverrides: []kamajiv1alpha1.DataStoreOverride{{
-					Resource:  "/events",
-					DataStore: "exclusive-etcd",
-				}},
-			},
-		}
-
-		indexer := &kamajiv1alpha1.TenantControlPlaneStatusDataStore{}
-		// Cached client does not have ownerTCP indexed yet, while live APIReader does.
-		cachedClient := fake.NewClientBuilder().
-			WithScheme(scheme).
-			WithObjects(ds).
-			WithStatusSubresource(ds).
-			WithIndex(indexer.Object(), indexer.Field(), indexer.ExtractValue()).
-			Build()
-		liveReader := fake.NewClientBuilder().
-			WithScheme(scheme).
-			WithObjects(ds, ownerTCP).
-			Build()
-
-		r := &DataStore{Client: cachedClient, APIReader: liveReader}
-		if _, err := r.Reconcile(t.Context(), ctrl.Request{NamespacedName: types.NamespacedName{Name: "exclusive-etcd"}}); err != nil {
-			t.Fatalf("Reconcile returned error: %v", err)
-		}
-
-		var got kamajiv1alpha1.DataStore
-		if err := cachedClient.Get(t.Context(), types.NamespacedName{Name: "exclusive-etcd"}, &got); err != nil {
-			t.Fatalf("failed getting DataStore: %v", err)
-		}
-
-		if got.Annotations[kamajiv1alpha1.DataStoreOwnerAnnotation] != "default/tenant-a" {
-			t.Fatalf("expected owner annotation to be preserved, got %v", got.Annotations)
-		}
-	})
+	if len(queue.items) != 1 || queue.items[0].Name != "mine" {
+		t.Fatalf("expected only the claimed DataStore, got %v", queue.items)
+	}
 }

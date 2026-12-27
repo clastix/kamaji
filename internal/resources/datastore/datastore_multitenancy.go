@@ -10,7 +10,6 @@ import (
 
 	"github.com/prometheus/client_golang/prometheus"
 	"k8s.io/apimachinery/pkg/types"
-	"k8s.io/apimachinery/pkg/util/sets"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 
@@ -45,63 +44,74 @@ func (m *MultiTenancy) CleanUp(context.Context, *kamajiv1alpha1.TenantControlPla
 func (m *MultiTenancy) CreateOrUpdate(ctx context.Context, tcp *kamajiv1alpha1.TenantControlPlane) (controllerutil.OperationResult, error) {
 	// If a NATS or exclusive Datastore is already used by a Tenant Control Plane
 	// and a new one is reclaiming it, we need to stop it, since it's not allowed.
-	// TODO(prometherion): remove the NATS case after multi-tenancy is implemented for NATS.
-	if !isSingleTenantDataStore(m.DataStore.Spec) {
+	if !m.DataStore.IsSingleTenant() {
 		return controllerutil.OperationResultNone, nil
-	}
-
-	if m.Client == nil {
-		return controllerutil.OperationResultNone, errors.New("cannot verify single-tenant datastore ownership: client is nil")
-	}
-
-	reader := m.APIReader
-	if reader == nil {
-		reader = m.Client
 	}
 
 	var ds kamajiv1alpha1.DataStore
-	if err := reader.Get(ctx, types.NamespacedName{Name: m.DataStore.GetName()}, &ds); err != nil {
-		return controllerutil.OperationResultNone, fmt.Errorf("cannot retrieve datastore %q to verify ownership: %w", m.DataStore.GetName(), err)
+	if err := m.APIReader.Get(ctx, types.NamespacedName{Name: m.DataStore.GetName()}, &ds); err != nil {
+		return controllerutil.OperationResultNone, fmt.Errorf("cannot retrieve datastore %q to verify its ownership: %w", m.DataStore.GetName(), err)
 	}
 
-	if !isSingleTenantDataStore(ds.Spec) {
+	if ds.Status.ClaimedBy.IsHeldBy(tcp) {
 		return controllerutil.OperationResultNone, nil
 	}
 
-	self := tcp.Namespace + "/" + tcp.Name
-	usedBy := sets.New[string](ds.Status.UsedBy...)
-	owner := ds.Annotations[kamajiv1alpha1.DataStoreOwnerAnnotation]
-
-	switch {
-	case usedBy.Len() > 1:
-		return controllerutil.OperationResultNone, singleTenantInUseError(ds.Spec)
-	case usedBy.Len() == 1 && !usedBy.Has(self):
-		return controllerutil.OperationResultNone, singleTenantInUseError(ds.Spec)
-	case owner != "" && owner != self:
-		return controllerutil.OperationResultNone, singleTenantInUseError(ds.Spec)
-	case owner == self:
-		return controllerutil.OperationResultNone, nil
+	if ds.Status.ClaimedBy != nil {
+		return controllerutil.OperationResultNone, inUseError(ds)
 	}
 
-	if ds.Annotations == nil {
-		ds.Annotations = map[string]string{}
+	if err := m.canClaim(ctx, ds, tcp); err != nil {
+		return controllerutil.OperationResultNone, err
 	}
+	// Carrying the resource version, a concurrent claim, or status update, makes this fail with a conflict.
+	patch := client.MergeFromWithOptions(ds.DeepCopy(), client.MergeFromWithOptimisticLock{})
+	ds.Status.ClaimedBy = &kamajiv1alpha1.DataStoreClaim{Namespace: tcp.GetNamespace(), Name: tcp.GetName()}
 
-	ds.Annotations[kamajiv1alpha1.DataStoreOwnerAnnotation] = self
-
-	if err := m.Client.Update(ctx, &ds); err != nil {
-		return controllerutil.OperationResultNone, fmt.Errorf("cannot claim single-tenant datastore %q: %w", ds.GetName(), err)
+	if err := m.Client.Status().Patch(ctx, &ds, patch); err != nil {
+		return controllerutil.OperationResultNone, fmt.Errorf("cannot claim datastore %q: %w", ds.GetName(), err)
 	}
 
 	return controllerutil.OperationResultNone, nil
 }
 
-func isSingleTenantDataStore(spec kamajiv1alpha1.DataStoreSpec) bool {
-	return spec.Driver == kamajiv1alpha1.KineNatsDriver || spec.Exclusive
+// canClaim decides if an unclaimed DataStore, such as a new one, one already in use before the claim was introduced,
+// or one restored without its status, can be claimed by the given Tenant Control Plane.
+// The DataStore status is not considered since updated asynchronously.
+func (m *MultiTenancy) canClaim(ctx context.Context, ds kamajiv1alpha1.DataStore, tcp *kamajiv1alpha1.TenantControlPlane) error {
+	var tcpList kamajiv1alpha1.TenantControlPlaneList
+	if err := m.Client.List(ctx, &tcpList, client.MatchingFields{kamajiv1alpha1.TenantControlPlaneUsedDataStoreKey: ds.GetName()}); err != nil {
+		return fmt.Errorf("cannot list the Tenant Control Planes using datastore %q: %w", ds.GetName(), err)
+	}
+
+	var others, othersStoring int
+
+	for _, item := range tcpList.Items {
+		if item.GetNamespace() == tcp.GetNamespace() && item.GetName() == tcp.GetName() {
+			continue
+		}
+
+		others++
+
+		if item.Status.Storage.DataStoreName == ds.GetName() {
+			othersStoring++
+		}
+	}
+
+	storing := tcp.Status.Storage.DataStoreName == ds.GetName()
+
+	switch {
+	case others == 0, storing && othersStoring == 0:
+		return nil
+	case !storing && othersStoring == 1:
+		return inUseError(ds)
+	default:
+		return fmt.Errorf("datastore %q is unclaimed and referenced by several Tenant Control Planes, its owner must be selected manually", ds.GetName())
+	}
 }
 
-func singleTenantInUseError(spec kamajiv1alpha1.DataStoreSpec) error {
-	if spec.Exclusive {
+func inUseError(ds kamajiv1alpha1.DataStore) error {
+	if ds.Spec.Exclusive {
 		return errors.New("the current datastore is exclusive and already in use")
 	}
 

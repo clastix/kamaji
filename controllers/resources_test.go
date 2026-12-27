@@ -11,6 +11,7 @@ import (
 
 	"github.com/clastix/kamaji/internal/datastore"
 	"github.com/clastix/kamaji/internal/resources"
+	ds "github.com/clastix/kamaji/internal/resources/datastore"
 	"github.com/clastix/kamaji/internal/resources/konnectivity"
 )
 
@@ -57,4 +58,21 @@ func TestGetResources_GatewayResourcesFollowFlag(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestGetResources_OwnershipIsCheckedBeforeMigration(t *testing.T) {
+	t.Parallel()
+
+	config := GroupResourceBuilderConfiguration{client: fake.NewClientBuilder().Build(), Connection: stubConnection{}}
+
+	for _, resource := range GetResources(context.Background(), config) {
+		switch resource.(type) {
+		case *ds.MultiTenancy:
+			return
+		case *ds.Migrate:
+			t.Fatal("the migration would write to the target DataStore before checking its ownership")
+		}
+	}
+
+	t.Fatal("missing the ownership check")
 }

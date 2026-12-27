@@ -6,13 +6,13 @@ package datastore_test
 import (
 	"context"
 	"errors"
+	"fmt"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
-	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
@@ -23,35 +23,62 @@ import (
 )
 
 var _ = Describe("DataStore multi-tenancy", func() {
-	tcp := &kamajiv1alpha1.TenantControlPlane{
-		ObjectMeta: metav1.ObjectMeta{Namespace: "default", Name: "tenant-a"},
+	exclusive := kamajiv1alpha1.DataStoreSpec{Driver: kamajiv1alpha1.EtcdDriver, Exclusive: true}
+	nats := kamajiv1alpha1.DataStoreSpec{Driver: kamajiv1alpha1.KineNatsDriver}
+	claimOf := func(name string) *kamajiv1alpha1.DataStoreClaim {
+		return &kamajiv1alpha1.DataStoreClaim{Namespace: "default", Name: name}
 	}
 
-	newClient := func(ds *kamajiv1alpha1.DataStore, funcs ...interceptor.Funcs) client.Client {
+	type option func(*kamajiv1alpha1.TenantControlPlane)
+
+	stored := func(tcp *kamajiv1alpha1.TenantControlPlane) {
+		tcp.Spec.DataStore = "ds-test"
+		tcp.Status.Storage.DataStoreName = "ds-test"
+	}
+	override := func(tcp *kamajiv1alpha1.TenantControlPlane) {
+		tcp.Spec.DataStoreOverrides = []kamajiv1alpha1.DataStoreOverride{{Resource: "/events", DataStore: "ds-test"}}
+	}
+	pending := func(tcp *kamajiv1alpha1.TenantControlPlane) {
+		tcp.Spec.DataStore = "ds-test"
+	}
+	newTCP := func(name string, opt option) *kamajiv1alpha1.TenantControlPlane {
+		tcp := &kamajiv1alpha1.TenantControlPlane{ObjectMeta: metav1.ObjectMeta{Namespace: "default", Name: name}}
+		opt(tcp)
+
+		return tcp
+	}
+
+	newClient := func(funcs interceptor.Funcs, objects ...client.Object) client.Client {
 		s := runtime.NewScheme()
 		Expect(kamajiv1alpha1.AddToScheme(s)).To(Succeed())
 
-		builder := fake.NewClientBuilder().WithScheme(s).WithObjects(ds)
-		if len(funcs) > 0 {
-			builder = builder.WithInterceptorFuncs(funcs[0])
-		}
+		indexer := &kamajiv1alpha1.TenantControlPlaneStatusDataStore{}
 
-		return builder.Build()
+		return fake.NewClientBuilder().
+			WithScheme(s).
+			WithObjects(objects...).
+			WithStatusSubresource(&kamajiv1alpha1.DataStore{}).
+			WithIndex(indexer.Object(), indexer.Field(), indexer.ExtractValue()).
+			WithInterceptorFuncs(funcs).
+			Build()
 	}
 
 	DescribeTable("CreateOrUpdate",
-		func(spec kamajiv1alpha1.DataStoreSpec, usedBy []string, wantErr string) {
+		func(spec kamajiv1alpha1.DataStoreSpec, claim *kamajiv1alpha1.DataStoreClaim, self option, others []option, wantErr string, wantClaim *kamajiv1alpha1.DataStoreClaim) {
 			ds := &kamajiv1alpha1.DataStore{
 				ObjectMeta: metav1.ObjectMeta{Name: "ds-test"},
 				Spec:       spec,
-				Status:     kamajiv1alpha1.DataStoreStatus{UsedBy: usedBy},
+				Status:     kamajiv1alpha1.DataStoreStatus{Ready: true, UsedBy: []string{"default/outdated"}, ClaimedBy: claim},
 			}
-			cl := newClient(ds)
+			tcp := newTCP("tenant-a", self)
+			objects := []client.Object{ds, tcp}
 
-			m := &datastore.MultiTenancy{
-				Client:    cl,
-				DataStore: *ds,
+			for i, opt := range others {
+				objects = append(objects, newTCP(fmt.Sprintf("tenant-%c", 'b'+i), opt))
 			}
+
+			cl := newClient(interceptor.Funcs{}, objects...)
+			m := &datastore.MultiTenancy{Client: cl, APIReader: cl, DataStore: *ds}
 
 			_, err := m.CreateOrUpdate(context.Background(), tcp)
 			if wantErr == "" {
@@ -59,103 +86,74 @@ var _ = Describe("DataStore multi-tenancy", func() {
 			} else {
 				Expect(err).To(MatchError(ContainSubstring(wantErr)))
 			}
+
+			var got kamajiv1alpha1.DataStore
+			Expect(cl.Get(context.Background(), types.NamespacedName{Name: "ds-test"}, &got)).To(Succeed())
+			Expect(got.Status.ClaimedBy).To(Equal(wantClaim))
+			// The rest of the status belongs to the DataStore controller.
+			Expect(got.Status.Ready).To(BeTrue())
+			Expect(got.Status.UsedBy).To(Equal([]string{"default/outdated"}))
 		},
-		Entry("shared etcd used by another tenant",
-			kamajiv1alpha1.DataStoreSpec{Driver: kamajiv1alpha1.EtcdDriver}, []string{"default/tenant-b"}, ""),
+		Entry("shared etcd is never claimed",
+			kamajiv1alpha1.DataStoreSpec{Driver: kamajiv1alpha1.EtcdDriver}, nil, pending, []option{stored}, "", nil),
 		Entry("exclusive etcd not used yet",
-			kamajiv1alpha1.DataStoreSpec{Driver: kamajiv1alpha1.EtcdDriver, Exclusive: true}, nil, ""),
-		Entry("exclusive etcd already used by the same tenant",
-			kamajiv1alpha1.DataStoreSpec{Driver: kamajiv1alpha1.EtcdDriver, Exclusive: true}, []string{"default/tenant-a"}, ""),
-		Entry("exclusive etcd used by another tenant",
-			kamajiv1alpha1.DataStoreSpec{Driver: kamajiv1alpha1.EtcdDriver, Exclusive: true}, []string{"default/tenant-b"}, "exclusive and already in use"),
-		Entry("NATS used by another tenant",
-			kamajiv1alpha1.DataStoreSpec{Driver: kamajiv1alpha1.KineNatsDriver}, []string{"default/tenant-b"}, "NATS doesn't support multi-tenancy"),
-		Entry("exclusive etcd used by multiple tenants including self",
-			kamajiv1alpha1.DataStoreSpec{Driver: kamajiv1alpha1.EtcdDriver, Exclusive: true}, []string{"default/tenant-a", "default/tenant-b"}, "exclusive and already in use"),
-		Entry("NATS used by multiple tenants including self",
-			kamajiv1alpha1.DataStoreSpec{Driver: kamajiv1alpha1.KineNatsDriver}, []string{"default/tenant-a", "default/tenant-b"}, "NATS doesn't support multi-tenancy"),
+			exclusive, nil, pending, nil, "", claimOf("tenant-a")),
+		Entry("exclusive etcd not used yet, as an override",
+			exclusive, nil, override, nil, "", claimOf("tenant-a")),
+		Entry("exclusive etcd claimed by the same tenant, with others referring to it",
+			exclusive, claimOf("tenant-a"), stored, []option{pending, override}, "", claimOf("tenant-a")),
+		Entry("exclusive etcd claimed by another tenant",
+			exclusive, claimOf("tenant-b"), pending, nil, "exclusive and already in use", claimOf("tenant-b")),
+		Entry("NATS claimed by another tenant",
+			nats, claimOf("tenant-b"), pending, nil, "NATS doesn't support multi-tenancy", claimOf("tenant-b")),
+		Entry("unclaimed, the only one storing its data takes it",
+			exclusive, nil, stored, []option{pending, override}, "", claimOf("tenant-a")),
+		Entry("unclaimed, another one is storing its data",
+			exclusive, nil, pending, []option{stored}, "exclusive and already in use", nil),
+		Entry("unclaimed, used as an override by another one",
+			exclusive, nil, pending, []option{override}, "selected manually", nil),
+		Entry("unclaimed, two of them are storing their data",
+			exclusive, nil, stored, []option{stored}, "selected manually", nil),
 	)
 
-	It("atomically claims an exclusive datastore and rejects a second tenant before status.usedBy is populated", func() {
-		ds := &kamajiv1alpha1.DataStore{
-			ObjectMeta: metav1.ObjectMeta{Name: "exclusive-ds"},
-			Spec:       kamajiv1alpha1.DataStoreSpec{Driver: kamajiv1alpha1.EtcdDriver, Exclusive: true},
-		}
-		cl := newClient(ds)
+	It("does not claim the datastore upon a concurrent change", func() {
+		ds := &kamajiv1alpha1.DataStore{ObjectMeta: metav1.ObjectMeta{Name: "ds-test"}, Spec: exclusive}
+		tcp := newTCP("tenant-a", pending)
+		raced := false
+		cl := newClient(interceptor.Funcs{
+			SubResourcePatch: func(ctx context.Context, c client.Client, subResource string, obj client.Object, patch client.Patch, opts ...client.SubResourcePatchOption) error {
+				if !raced {
+					raced = true
 
-		tcpB := &kamajiv1alpha1.TenantControlPlane{
-			ObjectMeta: metav1.ObjectMeta{Namespace: "other", Name: "tenant-b"},
-		}
+					var rival kamajiv1alpha1.DataStore
+					Expect(c.Get(ctx, client.ObjectKeyFromObject(obj), &rival)).To(Succeed())
+					rival.Status.ClaimedBy = claimOf("tenant-b")
+					Expect(c.Status().Update(ctx, &rival)).To(Succeed())
+				}
 
-		m := &datastore.MultiTenancy{Client: cl, DataStore: *ds}
+				return c.SubResource(subResource).Patch(ctx, obj, patch, opts...)
+			},
+		}, ds, tcp)
+		m := &datastore.MultiTenancy{Client: cl, APIReader: cl, DataStore: *ds}
 
 		_, err := m.CreateOrUpdate(context.Background(), tcp)
-		Expect(err).NotTo(HaveOccurred())
+		Expect(apierrors.IsConflict(err)).To(BeTrue(), "got %v", err)
 
 		var got kamajiv1alpha1.DataStore
-		Expect(cl.Get(context.Background(), types.NamespacedName{Name: "exclusive-ds"}, &got)).To(Succeed())
-		Expect(got.Annotations[kamajiv1alpha1.DataStoreOwnerAnnotation]).To(Equal("default/tenant-a"))
-
-		// Re-running for the same tenant succeeds.
-		_, err = m.CreateOrUpdate(context.Background(), tcp)
-		Expect(err).NotTo(HaveOccurred())
-
-		// A second tenant is refused even though status.usedBy is still empty.
-		_, err = m.CreateOrUpdate(context.Background(), tcpB)
-		Expect(err).To(MatchError(ContainSubstring("exclusive and already in use")))
+		Expect(cl.Get(context.Background(), types.NamespacedName{Name: "ds-test"}, &got)).To(Succeed())
+		Expect(got.Status.ClaimedBy).To(Equal(claimOf("tenant-b")))
 	})
 
-	It("fails closed when the optimistic-concurrency claim conflicts or errors", func() {
-		ds := &kamajiv1alpha1.DataStore{
-			ObjectMeta: metav1.ObjectMeta{Name: "exclusive-race"},
-			Spec:       kamajiv1alpha1.DataStoreSpec{Driver: kamajiv1alpha1.EtcdDriver, Exclusive: true},
-		}
-		cl := newClient(ds, interceptor.Funcs{
-			Update: func(context.Context, client.WithWatch, client.Object, ...client.UpdateOption) error {
-				return apierrors.NewConflict(schema.GroupResource{Group: "kamaji.clastix.io", Resource: "datastores"}, "exclusive-race", errors.New("concurrent update"))
-			},
-		})
-
-		m := &datastore.MultiTenancy{Client: cl, DataStore: *ds}
-
-		_, err := m.CreateOrUpdate(context.Background(), tcp)
-		Expect(err).To(HaveOccurred())
-		Expect(apierrors.IsConflict(err)).To(BeTrue())
-	})
-
-	It("fails closed when the client is nil or Get fails", func() {
-		ds := &kamajiv1alpha1.DataStore{
-			ObjectMeta: metav1.ObjectMeta{Name: "exclusive-err"},
-			Spec:       kamajiv1alpha1.DataStoreSpec{Driver: kamajiv1alpha1.EtcdDriver, Exclusive: true},
-		}
-
-		mNil := &datastore.MultiTenancy{DataStore: *ds}
-		_, err := mNil.CreateOrUpdate(context.Background(), tcp)
-		Expect(err).To(HaveOccurred())
-
-		cl := newClient(ds, interceptor.Funcs{
+	It("fails when the ownership cannot be verified", func() {
+		ds := &kamajiv1alpha1.DataStore{ObjectMeta: metav1.ObjectMeta{Name: "ds-test"}, Spec: exclusive}
+		cl := newClient(interceptor.Funcs{
 			Get: func(context.Context, client.WithWatch, client.ObjectKey, client.Object, ...client.GetOption) error {
 				return errors.New("apiserver unavailable")
 			},
-		})
-		mErr := &datastore.MultiTenancy{Client: cl, DataStore: *ds}
-		_, err = mErr.CreateOrUpdate(context.Background(), tcp)
+		}, ds)
+		m := &datastore.MultiTenancy{Client: cl, APIReader: cl, DataStore: *ds}
+
+		_, err := m.CreateOrUpdate(context.Background(), newTCP("tenant-a", pending))
 		Expect(err).To(MatchError(ContainSubstring("apiserver unavailable")))
-	})
-
-	It("does not annotate shared datastores", func() {
-		ds := &kamajiv1alpha1.DataStore{
-			ObjectMeta: metav1.ObjectMeta{Name: "shared-ds"},
-			Spec:       kamajiv1alpha1.DataStoreSpec{Driver: kamajiv1alpha1.EtcdDriver},
-		}
-		cl := newClient(ds)
-
-		m := &datastore.MultiTenancy{Client: cl, DataStore: *ds}
-		_, err := m.CreateOrUpdate(context.Background(), tcp)
-		Expect(err).NotTo(HaveOccurred())
-
-		var got kamajiv1alpha1.DataStore
-		Expect(cl.Get(context.Background(), types.NamespacedName{Name: "shared-ds"}, &got)).To(Succeed())
-		Expect(got.Annotations).NotTo(HaveKey(kamajiv1alpha1.DataStoreOwnerAnnotation))
 	})
 })

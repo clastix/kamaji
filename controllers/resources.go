@@ -57,13 +57,15 @@ type GroupDeletableResourceBuilderConfiguration struct {
 func GetResources(ctx context.Context, config GroupResourceBuilderConfiguration) []resources.Resource {
 	resources := []resources.Resource{}
 
+	// The ownership check must run before the migration, which writes to the target DataStore.
+	resources = append(resources, getDataStoreMultiTenancyResources(config.client, config.apiReader, config.DataStore)...)
 	resources = append(resources, getDataStoreMigratingResources(config.client, config.KamajiNamespace, config.KamajiMigrateImage, config.KamajiServiceAccount, config.KamajiService, config.KamajiMigrateCABundle)...)
 	resources = append(resources, getUpgradeResources(config.client)...)
 	resources = append(resources, getKubernetesServiceResources(config.client)...)
 	resources = append(resources, getKubeadmConfigResources(config.client, getTmpDirectory(config.tcpReconcilerConfig.TmpBaseDirectory, config.tenantControlPlane), config.DataStore)...)
 	resources = append(resources, getKubernetesCertificatesResources(config.client, config.tcpReconcilerConfig, config.tenantControlPlane)...)
 	resources = append(resources, getKubeconfigResources(config.client, config.tcpReconcilerConfig, config.tenantControlPlane)...)
-	resources = append(resources, getKubernetesStorageResources(config.client, config.apiReader, config.Connection, config.DataStore, config.ExpirationThreshold)...)
+	resources = append(resources, getKubernetesStorageResources(config.client, config.Connection, config.DataStore, config.ExpirationThreshold)...)
 	resources = append(resources, getKubernetesAdditionalStorageResources(config.client, config.apiReader, config.DataStoreOverriedsConnections, config.DataStoreOverrides, config.ExpirationThreshold)...)
 	resources = append(resources, getKonnectivityServerRequirementsResources(config.client, config.ExpirationThreshold)...)
 	resources = append(resources, getKubernetesDeploymentResources(config.client, config.tcpReconcilerConfig, config.DataStore, config.DataStoreOverrides)...)
@@ -106,6 +108,16 @@ func getDataStoreMigratingCleanup(c client.Client, kamajiNamespace string) []res
 			Client:          c,
 			KamajiNamespace: kamajiNamespace,
 			ShouldCleanUp:   true,
+		},
+	}
+}
+
+func getDataStoreMultiTenancyResources(c client.Client, apiReader client.Reader, dataStore kamajiv1alpha1.DataStore) []resources.Resource {
+	return []resources.Resource{
+		&ds.MultiTenancy{
+			Client:    c,
+			APIReader: apiReader,
+			DataStore: dataStore,
 		},
 	}
 }
@@ -241,13 +253,8 @@ func getKubeconfigResources(c client.Client, tcpReconcilerConfig TenantControlPl
 	}
 }
 
-func getKubernetesStorageResources(c client.Client, apiReader client.Reader, dbConnection datastore.Connection, datastore kamajiv1alpha1.DataStore, threshold time.Duration) []resources.Resource {
+func getKubernetesStorageResources(c client.Client, dbConnection datastore.Connection, datastore kamajiv1alpha1.DataStore, threshold time.Duration) []resources.Resource {
 	return []resources.Resource{
-		&ds.MultiTenancy{
-			Client:    c,
-			APIReader: apiReader,
-			DataStore: datastore,
-		},
 		&ds.Config{
 			Client:     c,
 			ConnString: dbConnection.GetConnectionString(),

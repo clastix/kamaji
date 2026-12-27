@@ -35604,6 +35604,14 @@ Kamaji will ensure certificates are available, or correctly referenced.<br/>
         </td>
         <td>true</td>
       </tr><tr>
+        <td><b><a href="#datastorestatusclaimedby">claimedBy</a></b></td>
+        <td>object</td>
+        <td>
+          ClaimedBy is the only Tenant Control Plane allowed to use this data store:
+it's set for exclusive and NATS data stores, and released once that Tenant Control Plane has been deleted.<br/>
+        </td>
+        <td>false</td>
+      </tr><tr>
         <td><b><a href="#datastorestatusconditionsindex">conditions</a></b></td>
         <td>[]object</td>
         <td>
@@ -35633,6 +35641,39 @@ Kamaji will ensure certificates are available, or correctly referenced.<br/>
           List of the Tenant Control Planes, namespaced named, using this data store.<br/>
         </td>
         <td>false</td>
+      </tr></tbody>
+</table>
+
+
+<span id="datastorestatusclaimedby">`DataStore.status.claimedBy`</span>
+
+
+ClaimedBy is the only Tenant Control Plane allowed to use this data store:
+it's set for exclusive and NATS data stores, and released once that Tenant Control Plane has been deleted.
+
+<table>
+    <thead>
+        <tr>
+            <th>Name</th>
+            <th>Type</th>
+            <th>Description</th>
+            <th>Required</th>
+        </tr>
+    </thead>
+    <tbody><tr>
+        <td><b>name</b></td>
+        <td>string</td>
+        <td>
+          Name of the Tenant Control Plane.<br/>
+        </td>
+        <td>true</td>
+      </tr><tr>
+        <td><b>namespace</b></td>
+        <td>string</td>
+        <td>
+          Namespace of the Tenant Control Plane.<br/>
+        </td>
+        <td>true</td>
       </tr></tbody>
 </table>
 

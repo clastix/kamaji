@@ -48,8 +48,21 @@ spec:
 For an exclusive `DataStore`, Kamaji grants the Tenant Control Plane's etcd user the `root` role, required by etcd to compact, and doesn't force the compaction interval anymore:
 the API server compacts every 5 minutes, unless `--etcd-compaction-interval` is set in the API server extra arguments.
 
-When a `TenantControlPlane` refers to an exclusive `DataStore` already used by another instance, its reconciliation fails and is blocked.
+The first `TenantControlPlane` using an exclusive `DataStore`, also as an override, claims it: its reference is stored in `status.claimedBy`.
+When another `TenantControlPlane` refers to the same `DataStore`, it is rejected by the admission webhook, or its reconciliation fails and is blocked, while the claiming one keeps working.
+The same applies to `DataStore` objects using the NATS driver.
 This check protects against configuration mistakes, and isn't a security boundary between administrators: see the [Threat Model](threat-model.md).
+
+The claim is released only when the claiming `TenantControlPlane` is deleted: removing an override, or migrating to another `DataStore`, doesn't release it, since its etcd user still exists there.
+
+If the claim is missing, as after an upgrade or a [restore](../guides/backup-and-restore.md), the only `TenantControlPlane` with its data on the `DataStore` (`status.storage.dataStoreName`) takes it, or the only one referring to it if none has.
+In any other case all of them are blocked until the additional references are removed, or the claim is set by hand:
+
+```bash
+kubectl patch datastore etcd-dedicated --subresource=status --type=merge \
+  -p '{"status":{"claimedBy":{"namespace":"default","name":"tenant-00"}}}'
+```
+
 The `exclusive` field is immutable: to move a Tenant Control Plane to an exclusive datastore, use the live migration.
 
 !!! info "etcd auto-compaction"
