@@ -30,6 +30,16 @@ For simple setups or specific requirements, you can join worker nodes to their T
 !!! tip "yaki"
     See [yaki](https://goyaki.clastix.io/) script, which you could modify for your preferred operating system and version. The provided script is just a facility: it assumes all worker nodes are running `Ubuntu`. Make sure to adapt the script if you're using a different OS distribution.
 
+### Talos Linux
+[Talos Linux](https://www.talos.dev) nodes can be Tenant Worker Nodes too. They don't use `kubeadm`: each node joins with a Talos worker configuration that contains the tenant's CA and a bootstrap token.
+
+The Talos API of a worker also needs a certificate, which it requests on port `50001` of the control plane. Talos control planes sign it, a Tenant Control Plane doesn't: the node joins the Tenant Cluster, but `talosctl` can't manage it.
+
+[Talos CSR Signer](https://github.com/clastix/talos-csr-signer) adds the missing part as a sidecar container of the Tenant Control Plane. Follow its [sidecar deployment guide](https://github.com/clastix/talos-csr-signer/blob/master/docs/sidecar-deployment.md) to set it up and join the nodes.
+
+!!! warning "Experimental"
+    Talos CSR Signer is still experimental, its features and instructions may change.
+
 ### Automation Tools
 You can use standard infrastructure automation tools to manage worker nodes:
 
