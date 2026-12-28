@@ -49,6 +49,7 @@ For an exclusive `DataStore`, Kamaji grants the Tenant Control Plane's etcd user
 the API server compacts every 5 minutes, unless `--etcd-compaction-interval` is set in the API server extra arguments.
 
 When a `TenantControlPlane` refers to an exclusive `DataStore` already used by another instance, its reconciliation fails and is blocked.
+This check protects against configuration mistakes, and isn't a security boundary between administrators: see the [Threat Model](threat-model.md).
 The `exclusive` field is immutable: to move a Tenant Control Plane to an exclusive datastore, use the live migration.
 
 !!! info "etcd auto-compaction"

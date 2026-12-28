@@ -60,6 +60,7 @@ nav:
   - concepts/datastore.md
   - concepts/tenant-worker-nodes.md
   - concepts/konnectivity.md
+  - concepts/threat-model.md
 - 'Cluster API':
   - cluster-api/index.md
   - cluster-api/control-plane-provider.md
