@@ -130,7 +130,9 @@ With Cluster API, use [ClusterClass](../cluster-api/cluster-class.md):
 - Users create `Cluster` objects that reference the `ClusterClass`, in their own namespace.
   They don't get write access to `ClusterClass`, `KamajiControlPlane`, `KamajiControlPlaneTemplate`, or `TenantControlPlane` objects.
 
-The variables of the `ClusterClass` are your threat model: each variable is input from an untrusted user that ends up in a Kamaji API.
+Before delegating `Cluster` creation, enforce admission policies on creation and updates that require managed topology and restrict `spec.topology.class` and `spec.topology.classNamespace` to approved classes for each user or namespace, accounting for the namespace default when `classNamespace` is omitted. Constrain other built-in fields, such as Kubernetes version, replica counts, and network settings, according to the delegation policy; variable schemas don't constrain these fields.
+
+Within an approved `ClusterClass`, each variable is input from an untrusted user that ends up in a Kamaji API.
 When designing them:
 
 - **Expose intents, not fields.** Prefer variables such as `region` or `size`, mapped by patches to values chosen by the administrators.
