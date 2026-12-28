@@ -66,12 +66,12 @@ func (r *PostgreSQLConnection) Migrate(ctx context.Context, tcp kamajiv1alpha1.T
 	err := targetConn.RunInTransaction(ctx, func(tx *pg.Tx) error {
 		for _, stm := range []string{
 			`CREATE TABLE IF NOT EXISTS kine (
-				id SERIAL PRIMARY KEY,
-				name VARCHAR(630),
+				id BIGSERIAL PRIMARY KEY,
+				name TEXT COLLATE "C",
 				created INTEGER,
 				deleted INTEGER,
-				create_revision INTEGER,
-				prev_revision INTEGER,
+				create_revision BIGINT,
+				prev_revision BIGINT,
 				lease INTEGER,
 				value bytea,
 				old_value bytea

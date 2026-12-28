@@ -655,6 +655,69 @@ var _ = Describe("Controlplane Deployment", func() {
 			Expect(podSpec.Containers[index].Image).To(Equal("rancher/kine:v0.11.0"))
 		})
 
+		It("should let kine migrate the schema of the existing tables", func() {
+			podSpec := &corev1.PodSpec{}
+
+			d.buildKine(podSpec, tcp)
+
+			found, index := utilities.HasNamedContainer(podSpec.Containers, "kine")
+			Expect(found).To(BeTrue())
+			Expect(podSpec.Containers[index].Env).To(ContainElement(corev1.EnvVar{Name: "KINE_SCHEMA_MIGRATION", Value: "2"}))
+		})
+
+		It("should not restart an existing deployment with the Recreate strategy to migrate the schema", func() {
+			tcp.Spec.ControlPlane.Deployment.Strategy.Type = appsv1.RecreateDeploymentStrategyType
+			podSpec := &corev1.PodSpec{
+				Containers: []corev1.Container{
+					{Name: "kube-apiserver"},
+					{Name: "kine", Image: "rancher/kine:v0.10.0", Env: []corev1.EnvVar{{Name: "GODEBUG", Value: "x509ignoreCN=0"}}},
+				},
+			}
+
+			d.setAdditionalContainers(podSpec, tcp)
+			d.buildKine(podSpec, tcp)
+
+			found, index := utilities.HasNamedContainer(podSpec.Containers, "kine")
+			Expect(found).To(BeTrue())
+			Expect(podSpec.Containers[index].Env).To(Equal([]corev1.EnvVar{{Name: "GODEBUG", Value: "x509ignoreCN=0"}}))
+		})
+
+		It("should keep the schema migration of a new deployment with the Recreate strategy", func() {
+			tcp.Spec.ControlPlane.Deployment.Strategy.Type = appsv1.RecreateDeploymentStrategyType
+			podSpec := &corev1.PodSpec{Containers: []corev1.Container{{Name: "kube-apiserver"}}}
+
+			for range 2 {
+				d.setAdditionalContainers(podSpec, tcp)
+				d.buildKine(podSpec, tcp)
+
+				found, index := utilities.HasNamedContainer(podSpec.Containers, "kine")
+				Expect(found).To(BeTrue())
+				Expect(podSpec.Containers[index].Env).To(ContainElement(corev1.EnvVar{Name: "KINE_SCHEMA_MIGRATION", Value: "2"}))
+			}
+		})
+
+		It("should let the user upgrade kine with the Recreate strategy via additionalContainers", func() {
+			migration := corev1.EnvVar{Name: "KINE_SCHEMA_MIGRATION", Value: "2"}
+			tcp.Spec.ControlPlane.Deployment.Strategy.Type = appsv1.RecreateDeploymentStrategyType
+			tcp.Spec.ControlPlane.Deployment.AdditionalContainers = []corev1.Container{
+				{Name: "kine", Image: "rancher/kine:v0.12.0", Env: []corev1.EnvVar{migration}},
+			}
+			podSpec := &corev1.PodSpec{
+				Containers: []corev1.Container{
+					{Name: "kube-apiserver"},
+					{Name: "kine", Image: "rancher/kine:v0.10.0"},
+				},
+			}
+
+			d.setAdditionalContainers(podSpec, tcp)
+			d.buildKine(podSpec, tcp)
+
+			found, index := utilities.HasNamedContainer(podSpec.Containers, "kine")
+			Expect(found).To(BeTrue())
+			Expect(podSpec.Containers[index].Image).To(Equal("rancher/kine:v0.12.0"))
+			Expect(podSpec.Containers[index].Env).To(ContainElement(migration))
+		})
+
 		It("should use custom kine image when overridden via additionalContainers", func() {
 			podSpec := &corev1.PodSpec{}
 			tcp.Spec.ControlPlane.Deployment.AdditionalContainers = []corev1.Container{
