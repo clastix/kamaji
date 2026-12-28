@@ -232,6 +232,23 @@ func featureTestMigration(driver string) {
 
 			return tcpClient.Create(context.Background(), &writeNamespace)
 		}, 5*time.Minute, time.Second).ShouldNot(HaveOccurred())
+
+		By("creating a Namespace and reading it back")
+		created := &corev1.Namespace{}
+		created.SetName(fmt.Sprintf("created-%s-%s", rand.String(5), driver))
+		Expect(tcpClient.Create(context.Background(), created)).To(Succeed())
+		Expect(tcpClient.Get(context.Background(), types.NamespacedName{Name: created.GetName()}, &corev1.Namespace{})).To(Succeed())
+
+		By("updating a migrated object and reading it back")
+		migrated := &corev1.ConfigMap{}
+		Expect(tcpClient.Get(context.Background(), types.NamespacedName{Namespace: ns.GetName(), Name: fixtures[0]}, migrated)).To(Succeed())
+
+		migrated.Data["payload"] = "updated"
+		Expect(tcpClient.Update(context.Background(), migrated)).To(Succeed())
+
+		updated := &corev1.ConfigMap{}
+		Expect(tcpClient.Get(context.Background(), types.NamespacedName{Namespace: ns.GetName(), Name: fixtures[0]}, updated)).To(Succeed())
+		Expect(updated.Data).To(HaveKeyWithValue("payload", "updated"))
 	})
 }
 
