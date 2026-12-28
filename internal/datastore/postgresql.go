@@ -39,6 +39,7 @@ const (
 	postgresqlRevokePrivilegesStatement   = `REVOKE ALL PRIVILEGES ON DATABASE ? FROM ?`
 	postgresqlDropRoleStatement           = `DROP ROLE ?`
 	postgresqlDropDBStatement             = `DROP DATABASE ? WITH (FORCE)`
+	postgresqlAlignKineSequenceStatement  = `SELECT setval(pg_get_serial_sequence('kine', 'id'), COALESCE(MAX(id), 1), MAX(id) IS NOT NULL) FROM kine`
 )
 
 type PostgreSQLConnection struct {
@@ -75,7 +76,7 @@ func (r *PostgreSQLConnection) Migrate(ctx context.Context, tcp kamajiv1alpha1.T
 				value bytea,
 				old_value bytea
 			)`,
-			`TRUNCATE TABLE kine`,
+			`TRUNCATE TABLE kine RESTART IDENTITY`,
 			`CREATE INDEX IF NOT EXISTS kine_name_index ON kine (name)`,
 			`CREATE INDEX IF NOT EXISTS kine_name_id_index ON kine (name,id)`,
 			`CREATE INDEX IF NOT EXISTS kine_id_deleted_index ON kine (id,deleted)`,
@@ -95,6 +96,11 @@ func (r *PostgreSQLConnection) Migrate(ctx context.Context, tcp kamajiv1alpha1.T
 
 		if _, err := tx.CopyFrom(&buf, "COPY kine FROM STDIN"); err != nil {
 			return fmt.Errorf("unable to copy to the target datastore: %w", err)
+		}
+		// COPY keeps the row ids without advancing the sequence that generates them. kine uses the id as the
+		// revision: a write getting a lower id than the migrated row of the same key would never be visible.
+		if _, err := tx.ExecContext(ctx, postgresqlAlignKineSequenceStatement); err != nil {
+			return fmt.Errorf("unable to align the kine sequence: %w", err)
 		}
 
 		return nil
