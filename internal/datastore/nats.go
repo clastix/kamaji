@@ -152,6 +152,22 @@ func (nc *NATSConnection) Migrate(ctx context.Context, tcp kamajiv1alpha1.Tenant
 	targetClient := target.(*NATSConnection) //nolint:forcetypeassert
 	dbName := tcp.Status.Storage.Setup.Schema
 
+	if err := target.Check(ctx); err != nil {
+		return err
+	}
+	// The target bucket is missing on a first migration, or when the cleanup-prior-migration
+	// annotation deleted it: create it, as the PostgreSQL and MySQL drivers do with the database.
+	exists, err := target.DBExists(ctx, dbName)
+	if err != nil {
+		return err
+	}
+
+	if !exists {
+		if err = target.CreateDB(ctx, dbName); err != nil {
+			return err
+		}
+	}
+
 	targetKv, err := targetClient.js.KeyValue(dbName)
 	if err != nil {
 		return err
@@ -159,10 +175,6 @@ func (nc *NATSConnection) Migrate(ctx context.Context, tcp kamajiv1alpha1.Tenant
 
 	sourceKv, err := nc.js.KeyValue(dbName)
 	if err != nil {
-		return err
-	}
-
-	if err := target.Check(ctx); err != nil {
 		return err
 	}
 
