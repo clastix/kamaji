@@ -68,6 +68,8 @@ spec:
 
 - The upstream control plane images run as user `0` (root), so `runAsNonRoot: true` needs a numeric non-root `runAsUser`.
 - `seccompProfile` is set once for the Pod and applies to every container.
+- The example uses an etcd `DataStore`. With a MySQL, PostgreSQL or NATS one, the Pod also runs the `kine` container and, when the `DataStore` uses TLS, the `chmod` init container: set `containerSecurityContexts.kine` and `containerSecurityContexts.kineInit` to the same values as `scheduler`. Both containers must run as the same user, since the `DataStore` certificates are readable only by the user of the init container.
+- The Konnectivity agent runs in the Tenant Cluster, not in this namespace. Its security context is set with `spec.addons.konnectivity.agent.securityContext`.
 
 ## Why the API server keeps `NET_BIND_SERVICE`
 
@@ -92,6 +94,5 @@ Every non-compliant Pod is listed as a warning. No warning means the Tenant Cont
 
 ## Limitations
 
-- **Kine datastores.** With a MySQL, PostgreSQL or NATS `DataStore`, the Pod also runs the `kine` container and the `chmod` init container. `containerSecurityContexts` has no field for them, so these Tenant Control Planes can't comply with `restricted` yet. The example above uses an etcd `DataStore`.
 - **Additional containers.** Containers added with `additionalContainers` or `additionalInitContainers` must set their own `securityContext`.
 - **Resource quotas.** The default `RollingUpdate` strategy runs the old and the new Pod side by side during an update. In a namespace with a tight `ResourceQuota`, the new Pod can be rejected for exceeding the quota. Setting `spec.controlPlane.deployment.strategy.type: Recreate` avoids this, at the cost of a short API server downtime during updates.

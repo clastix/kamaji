@@ -1089,6 +1089,21 @@ func (d Deployment) kineImage(tcp kamajiv1alpha1.TenantControlPlane, current str
 	return d.KineContainerImage
 }
 
+// kineSecurityContext returns the desired security context, if any, and the one of the user-space
+// container with the given name otherwise: the one of an existing Deployment must not be kept,
+// or it would survive its removal from the TenantControlPlane.
+func (d Deployment) kineSecurityContext(desired *corev1.SecurityContext, additional []corev1.Container, name string) *corev1.SecurityContext {
+	if desired != nil {
+		return desired.DeepCopy()
+	}
+
+	if found, index := utilities.HasNamedContainer(additional, name); found {
+		return additional[index].SecurityContext.DeepCopy()
+	}
+
+	return nil
+}
+
 func (d Deployment) buildKine(podSpec *corev1.PodSpec, tcp kamajiv1alpha1.TenantControlPlane) {
 	if d.DataStore.Spec.Driver == kamajiv1alpha1.EtcdDriver {
 		d.removeKineContainers(podSpec)
@@ -1102,6 +1117,11 @@ func (d Deployment) buildKine(podSpec *corev1.PodSpec, tcp kamajiv1alpha1.Tenant
 
 	args["--listen-address"] = "unix://" + kineUDSPath
 
+	var securityContexts kamajiv1alpha1.ControlPlaneContainerSecurityContexts
+	if containerSecurityContexts := tcp.Spec.ControlPlane.Deployment.ContainerSecurityContexts; containerSecurityContexts != nil {
+		securityContexts = *containerSecurityContexts
+	}
+
 	if d.DataStore.Spec.TLSConfig != nil {
 		// Ensuring the init container required for kine is present:
 		// a chmod is required for kine in order to read the certificates to connect to the secured datastore.
@@ -1113,6 +1133,7 @@ func (d Deployment) buildKine(podSpec *corev1.PodSpec, tcp kamajiv1alpha1.Tenant
 
 		podSpec.InitContainers[index].Name = kineInitContainerName
 		podSpec.InitContainers[index].Image = d.kineImage(tcp, podSpec.InitContainers[index].Image, tcp.Spec.ControlPlane.Deployment.AdditionalInitContainers, kineInitContainerName)
+		podSpec.InitContainers[index].SecurityContext = d.kineSecurityContext(securityContexts.KineInit, tcp.Spec.ControlPlane.Deployment.AdditionalInitContainers, kineInitContainerName)
 		podSpec.InitContainers[index].Command = []string{"sh"}
 
 		podSpec.InitContainers[index].Args = []string{
@@ -1172,6 +1193,7 @@ func (d Deployment) buildKine(podSpec *corev1.PodSpec, tcp kamajiv1alpha1.Tenant
 
 	podSpec.Containers[index].Name = kineContainerName
 	podSpec.Containers[index].Image = d.kineImage(tcp, podSpec.Containers[index].Image, tcp.Spec.ControlPlane.Deployment.AdditionalContainers, kineContainerName)
+	podSpec.Containers[index].SecurityContext = d.kineSecurityContext(securityContexts.Kine, tcp.Spec.ControlPlane.Deployment.AdditionalContainers, kineContainerName)
 	podSpec.Containers[index].Command = []string{"/bin/kine"}
 	podSpec.Containers[index].Args = utilities.ArgsFromMapToSlice(args)
 	podSpec.Containers[index].VolumeMounts = []corev1.VolumeMount{
