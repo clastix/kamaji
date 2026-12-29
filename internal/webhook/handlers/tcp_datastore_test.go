@@ -12,6 +12,7 @@ import (
 	"k8s.io/apimachinery/pkg/runtime"
 	utilruntime "k8s.io/apimachinery/pkg/util/runtime"
 	fakeclient "sigs.k8s.io/controller-runtime/pkg/client/fake"
+	"sigs.k8s.io/controller-runtime/pkg/webhook/admission"
 
 	kamajiv1alpha1 "github.com/clastix/kamaji/api/v1alpha1"
 )
@@ -88,6 +89,48 @@ var _ = Describe("TCP Datastore webhook", func() {
 				DataStore: "baz",
 			}}
 			err := t.checkDataStoreOverrides(ctx, tcp)
+			Expect(err).To(HaveOccurred())
+		})
+	})
+
+	Describe("OnCreate with Spec.DataStore set", func() {
+		BeforeEach(func() {
+			tcp.Spec.DataStore = "foo"
+		})
+
+		It("should admit TCP with valid DataStoreOverrides", func() {
+			tcp.Spec.DataStoreOverrides = []kamajiv1alpha1.DataStoreOverride{{
+				Resource:  "/event",
+				DataStore: "bar",
+			}}
+			_, err := t.OnCreate(tcp)(ctx, admission.Request{})
+			Expect(err).ToNot(HaveOccurred())
+		})
+
+		It("should deny TCP with a nonexistent Spec.DataStore", func() {
+			tcp.Spec.DataStore = "baz"
+			_, err := t.OnCreate(tcp)(ctx, admission.Request{})
+			Expect(err).To(HaveOccurred())
+		})
+
+		It("should deny TCP with nonexistent DataStoreOverrides", func() {
+			tcp.Spec.DataStoreOverrides = []kamajiv1alpha1.DataStoreOverride{{
+				Resource:  "/leases",
+				DataStore: "baz",
+			}}
+			_, err := t.OnCreate(tcp)(ctx, admission.Request{})
+			Expect(err).To(HaveOccurred())
+		})
+
+		It("should deny TCP with duplicate resources in DataStoreOverrides", func() {
+			tcp.Spec.DataStoreOverrides = []kamajiv1alpha1.DataStoreOverride{{
+				Resource:  "/event",
+				DataStore: "foo",
+			}, {
+				Resource:  "/event",
+				DataStore: "bar",
+			}}
+			_, err := t.OnCreate(tcp)(ctx, admission.Request{})
 			Expect(err).To(HaveOccurred())
 		})
 	})
