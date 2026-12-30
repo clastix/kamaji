@@ -89,6 +89,20 @@ func GetKubeadmManifestDeps(ctx context.Context, client client.Client, tenantCon
 	return tenantClient, config, nil
 }
 
+// clusterInfoOutdated returns the checksum of the tenant cluster-info ConfigMap and whether it has to
+// be rewritten. The checksum alone is computed from the very same ConfigMap, hence comparing it with
+// the stored status can never detect that the control plane endpoint changed: the published API server
+// must be validated as well.
+func clusterInfoOutdated(clusterInfo *corev1.ConfigMap, statusChecksum, desiredServer string) (checksum string, outdated bool) {
+	checksum = utilities.CalculateMapChecksum(clusterInfo.Data)
+
+	if checksum != statusChecksum {
+		return checksum, true
+	}
+
+	return checksum, !kubeadm.IsKubeconfigServerValid([]byte(clusterInfo.Data[bootstrapapi.KubeConfigKey]), desiredServer)
+}
+
 func KubeadmBootstrap(ctx context.Context, r KubeadmPhaseResource, logger logr.Logger, tenantControlPlane *kamajiv1alpha1.TenantControlPlane) (controllerutil.OperationResult, error) {
 	var checksum string
 
@@ -113,10 +127,28 @@ func KubeadmBootstrap(ctx context.Context, r KubeadmPhaseResource, logger logr.L
 		return controllerutil.OperationResultNone, err
 	}
 
-	if status != nil {
-		checksum = utilities.CalculateMapChecksum(clusterInfo.Data)
+	config, err := getStoredKubeadmConfiguration(ctx, r.GetClient(), r.GetTmpDirectory(), tenantControlPlane)
+	if err != nil {
+		logger.Error(err, "cannot retrieve kubeadm configuration")
 
-		if checksum == status.GetChecksum() {
+		return controllerutil.OperationResultNone, err
+	}
+
+	// The cluster-info ConfigMap must advertise the current control plane endpoint. It is derived from
+	// the kubeadm configuration rather than from the stored kubeconfig, since the kubeconfig resource
+	// may still be rewriting the latter after an address change.
+	desiredServer, err := kubeadm.ServerForKubeconfig(SuperAdminKubeConfigFileName, config)
+	if err != nil {
+		logger.Error(err, "cannot determine the API server the cluster-info must publish")
+
+		return controllerutil.OperationResultNone, err
+	}
+
+	if status != nil {
+		var outdated bool
+
+		checksum, outdated = clusterInfoOutdated(&clusterInfo, status.GetChecksum(), desiredServer)
+		if !outdated {
 			r.SetKubeadmConfigChecksum(checksum)
 
 			return controllerutil.OperationResultNone, nil
@@ -130,14 +162,12 @@ func KubeadmBootstrap(ctx context.Context, r KubeadmPhaseResource, logger logr.L
 		return controllerutil.OperationResultNone, err
 	}
 
-	config, err := getStoredKubeadmConfiguration(ctx, r.GetClient(), r.GetTmpDirectory(), tenantControlPlane)
-	if err != nil {
-		logger.Error(err, "cannot retrieve kubeadm configuration")
-
-		return controllerutil.OperationResultNone, err
-	}
-
 	config.Kubeconfig = *kubeconfig
+	// The stored kubeconfig can still carry a previous endpoint, while cluster-info has to publish
+	// the current one: kubeadm derives it from the control plane endpoint, not from a kubeconfig file.
+	if len(config.Kubeconfig.Clusters) > 0 {
+		config.Kubeconfig.Clusters[0].Cluster.Server = desiredServer
+	}
 
 	fun, err := r.GetKubeadmFunction(ctx, tenantControlPlane)
 	if err != nil {
