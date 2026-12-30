@@ -65,7 +65,9 @@ func (e *EtcdClient) CreateDB(context.Context, string) error {
 }
 
 func (e *EtcdClient) GrantPrivileges(ctx context.Context, user, dbName string) error {
-	if _, err := e.Client.Auth.RoleAdd(ctx, dbName); err != nil {
+	// The role can already exist when an earlier reconcile added it and failed before granting it:
+	// the steps below are idempotent, so carry on and complete the grant.
+	if _, err := e.Client.Auth.RoleAdd(ctx, dbName); err != nil && rpctypes.Error(err) != rpctypes.ErrRoleAlreadyExist { //nolint:errorlint
 		return dserrors.NewGrantPrivilegesError(err)
 	}
 
