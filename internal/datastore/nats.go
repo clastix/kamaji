@@ -14,6 +14,13 @@ import (
 	kamajiv1alpha1 "github.com/clastix/kamaji/api/v1alpha1"
 )
 
+// kine (>= v0.14.10) creates the bucket on every start, which NATS accepts only when an
+// existing one has the same configuration: these values must match the kine defaults.
+const (
+	natsBucketDescription = "Holds kine key/values"
+	natsBucketHistory     = 10
+)
+
 // NATSConnection represents a connection to a NATS KV store.
 type NATSConnection struct {
 	js     nats.JetStreamContext
@@ -75,9 +82,37 @@ func (nc *NATSConnection) UpdateUser(_ context.Context, _, _ string) error {
 }
 
 func (nc *NATSConnection) CreateDB(_ context.Context, dbName string) error {
-	_, err := nc.js.CreateKeyValue(&nats.KeyValueConfig{Bucket: dbName})
+	_, err := nc.js.CreateKeyValue(&nats.KeyValueConfig{
+		Bucket:      dbName,
+		Description: natsBucketDescription,
+		History:     natsBucketHistory,
+	})
 	if err != nil {
 		return fmt.Errorf("unable to create the datastore: %w", err)
+	}
+
+	return nil
+}
+
+// AlignDB updates a bucket created by an older Kamaji version to the configuration kine expects.
+func (nc *NATSConnection) AlignDB(_ context.Context, dbName string) error {
+	// KV_ is the prefix NATS uses for the stream backing a bucket: the client has no
+	// function to update a bucket.
+	info, err := nc.js.StreamInfo("KV_" + dbName)
+	if err != nil {
+		return fmt.Errorf("unable to retrieve the bucket configuration: %w", err)
+	}
+
+	config := info.Config
+	if config.Description == natsBucketDescription && config.MaxMsgsPerSubject == natsBucketHistory {
+		return nil
+	}
+
+	config.Description = natsBucketDescription
+	config.MaxMsgsPerSubject = natsBucketHistory
+
+	if _, err = nc.js.UpdateStream(&config); err != nil {
+		return fmt.Errorf("unable to update the bucket configuration: %w", err)
 	}
 
 	return nil

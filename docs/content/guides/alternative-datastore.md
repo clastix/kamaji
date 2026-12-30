@@ -41,6 +41,7 @@ Kamaji sets `KINE_SCHEMA_MIGRATION=2` on the `kine` container, so kine updates t
 
 - On PostgreSQL, the table is locked while it's altered. Expect a short interruption of the Tenant Control Plane API on large tables during the first start. kine repeats the statements on every start: they no longer rewrite the table, but still take a brief exclusive lock.
 - During the rollout, replicas still running the previous kine can log `cached plan must not change result type` on PostgreSQL. The errors stop once the rollout completes.
+- On NATS, Kamaji updates the bucket to the configuration required by kine: history `10` and description `Holds kine key/values`. The bucket keeps up to 10 revisions of each key instead of 1, so check the available JetStream storage before upgrading.
 - Existing Tenant Control Planes using the `Recreate` strategy keep their kine image and environment, since a rollout takes their control plane down. To upgrade them, set both on the `kine` additional container:
 
     ```yaml

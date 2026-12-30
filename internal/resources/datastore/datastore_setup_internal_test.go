@@ -95,3 +95,35 @@ func TestHandleDeletionReturnsFinalizerRemovalError(t *testing.T) {
 		t.Fatalf("HandleDeletion() = %v, want the finalizer removal error %q so the reconciler requeues", err, updateErr)
 	}
 }
+
+// existingDBConnection reports an existing database and records the aligned ones.
+type existingDBConnection struct {
+	emptyConnection
+	aligned []string
+	err     error
+}
+
+func (c *existingDBConnection) DBExists(context.Context, string) (bool, error) { return true, nil }
+
+func (c *existingDBConnection) AlignDB(_ context.Context, dbName string) error {
+	c.aligned = append(c.aligned, dbName)
+
+	return c.err
+}
+
+func TestSetupCreateDBAlignsExistingDB(t *testing.T) {
+	alignErr := errors.New("stream update failed")
+
+	for _, want := range []error{nil, alignErr} {
+		conn := &existingDBConnection{err: want}
+		setup := &Setup{Connection: conn, resource: &SetupResource{schema: "schema"}}
+
+		if _, err := setup.createDB(context.Background(), nil); !errors.Is(err, want) {
+			t.Fatalf("createDB() = %v, want %v", err, want)
+		}
+
+		if len(conn.aligned) != 1 || conn.aligned[0] != "schema" {
+			t.Fatalf("aligned databases = %v, want [schema]", conn.aligned)
+		}
+	}
+}
