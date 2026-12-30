@@ -11163,6 +11163,14 @@ versions:
                       user:
                         type: string
                     type: object
+                  usedDataStores:
+                    description: |-
+                      UsedDataStores lists every DataStore the Tenant Control Plane has stored data in:
+                      the current one, the overrides, and the ones left behind by a migration.
+                      The clean-up upon deletion removes the tenant user, schema and data from all of them.
+                    items:
+                      type: string
+                    type: array
                 type: object
             type: object
         type: object

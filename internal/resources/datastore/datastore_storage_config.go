@@ -6,6 +6,7 @@ package datastore
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/google/uuid"
@@ -41,8 +42,13 @@ func (r *Config) GetHistogram() prometheus.Histogram {
 }
 
 func (r *Config) ShouldStatusBeUpdated(_ context.Context, tenantControlPlane *kamajiv1alpha1.TenantControlPlane) bool {
+	if r.IsOverride {
+		return !slices.Contains(tenantControlPlane.Status.Storage.UsedDataStores, r.DataStore.GetName())
+	}
+
 	return tenantControlPlane.Status.Storage.Config.Checksum != utilities.GetObjectChecksum(r.resource) ||
-		tenantControlPlane.Status.Storage.DataStoreName != r.DataStore.GetName()
+		tenantControlPlane.Status.Storage.DataStoreName != r.DataStore.GetName() ||
+		!slices.Contains(tenantControlPlane.Status.Storage.UsedDataStores, r.DataStore.GetName())
 }
 
 func (r *Config) ShouldCleanup(*kamajiv1alpha1.TenantControlPlane) bool {
@@ -110,6 +116,11 @@ func (r *Config) UpdateTenantControlPlaneStatus(_ context.Context, tenantControl
 		tenantControlPlane.Status.Storage.DataStoreName = r.DataStore.GetName()
 		tenantControlPlane.Status.Storage.Config.SecretName = r.resource.GetName()
 		tenantControlPlane.Status.Storage.Config.Checksum = utilities.GetObjectChecksum(r.resource)
+	}
+	// Remembering every DataStore written so far, overrides and the ones used before a migration included:
+	// the clean-up upon deletion needs to reach the tenant user on all of them.
+	if name := r.DataStore.GetName(); len(name) > 0 && !slices.Contains(tenantControlPlane.Status.Storage.UsedDataStores, name) {
+		tenantControlPlane.Status.Storage.UsedDataStores = append(tenantControlPlane.Status.Storage.UsedDataStores, name)
 	}
 
 	return nil

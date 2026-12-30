@@ -58219,6 +58219,15 @@ Storage Status contains information about Kubernetes storage system
           <br/>
         </td>
         <td>false</td>
+      </tr><tr>
+        <td><b>usedDataStores</b></td>
+        <td>[]string</td>
+        <td>
+          UsedDataStores lists every DataStore the Tenant Control Plane has stored data in:
+the current one, the overrides, and the ones left behind by a migration.
+The clean-up upon deletion removes the tenant user, schema and data from all of them.<br/>
+        </td>
+        <td>false</td>
       </tr></tbody>
 </table>
 
