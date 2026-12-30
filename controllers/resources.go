@@ -6,11 +6,13 @@ package controllers
 import (
 	"context"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/go-logr/logr"
 	"github.com/google/uuid"
 	k8stypes "k8s.io/apimachinery/pkg/types"
+	"k8s.io/apimachinery/pkg/util/sets"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 
@@ -46,8 +48,32 @@ type GroupDeletableResourceBuilderConfiguration struct {
 	log                 logr.Logger
 	tcpReconcilerConfig TenantControlPlaneReconcilerConfig
 	tenantControlPlane  kamajiv1alpha1.TenantControlPlane
-	connection          datastore.Connection
-	dataStore           kamajiv1alpha1.DataStore
+	dataStores          map[string]kamajiv1alpha1.DataStore
+	connections         map[string]datastore.Connection
+}
+
+// usedDataStoreNames returns the deduplicated, sorted names of every DataStore the Tenant Control Plane has used:
+// the current one in the status, the spec references (primary and overrides), and the ones recorded in the status history.
+func usedDataStoreNames(tcp *kamajiv1alpha1.TenantControlPlane) []string {
+	names := sets.New[string]()
+
+	if name := tcp.Status.Storage.DataStoreName; len(name) > 0 {
+		names.Insert(name)
+	}
+
+	if name := tcp.Spec.DataStore; len(name) > 0 {
+		names.Insert(name)
+	}
+
+	for _, override := range tcp.Spec.DataStoreOverrides {
+		if len(override.DataStore) > 0 {
+			names.Insert(override.DataStore)
+		}
+	}
+
+	names.Insert(tcp.Status.Storage.UsedDataStores...)
+
+	return sets.List(names)
 }
 
 // GetResources returns a list of resources that will be used to provide tenant control planes
@@ -78,23 +104,44 @@ func GetResources(ctx context.Context, config GroupResourceBuilderConfiguration)
 	return resources
 }
 
-// GetDeletableResources returns a list of resources that have to be deleted when tenant control planes are deleted
-// Currently there is only a default approach
+// GetDeletableResources returns a list of resources that have to be deleted when tenant control planes are deleted.
+// The tenant user, schema and data are removed from every DataStore the Tenant Control Plane has used;
+// the datastore finalizer is removed last, only when all of them have been cleaned up.
 // TODO: the idea of this function is to become a factory to return the group of deletable resources according to the given configuration.
 func GetDeletableResources(tcp *kamajiv1alpha1.TenantControlPlane, config GroupDeletableResourceBuilderConfiguration) []resources.DeletableResource {
 	var res []resources.DeletableResource
 
-	if controllerutil.ContainsFinalizer(tcp, finalizers.DatastoreFinalizer) {
+	if !controllerutil.ContainsFinalizer(tcp, finalizers.DatastoreFinalizer) {
+		return res
+	}
+
+	names := make([]string, 0, len(config.dataStores))
+	for name := range config.dataStores {
+		names = append(names, name)
+	}
+
+	slices.Sort(names)
+
+	for _, name := range names {
+		connection, ok := config.connections[name]
+		if !ok {
+			continue
+		}
+
 		res = append(res, &ds.Setup{
-			Client:     config.client,
-			Connection: config.connection,
-		})
-		res = append(res, &ds.Config{
-			Client:     config.client,
-			ConnString: config.connection.GetConnectionString(),
-			DataStore:  config.dataStore,
+			Client:               config.client,
+			Connection:           connection,
+			DataStore:            config.dataStores[name],
+			SkipFinalizerRemoval: true,
 		})
 	}
+
+	res = append(res, &ds.Config{
+		Client: config.client,
+	})
+	res = append(res, &ds.Finalizer{
+		Client: config.client,
+	})
 
 	return res
 }

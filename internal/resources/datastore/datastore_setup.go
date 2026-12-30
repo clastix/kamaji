@@ -34,6 +34,9 @@ type Setup struct {
 	Client     client.Client
 	Connection datastore.Connection
 	DataStore  kamajiv1alpha1.DataStore
+	// SkipFinalizerRemoval keeps the datastore finalizer on the Tenant Control Plane:
+	// the clean-up covers several DataStores, and the finalizer must stay until the last one is done.
+	SkipFinalizerRemoval bool
 }
 
 func (r *Setup) GetHistogram() prometheus.Histogram {
@@ -163,15 +166,26 @@ func (r *Setup) Delete(ctx context.Context, tenantControlPlane *kamajiv1alpha1.T
 		return err
 	}
 
+	if r.SkipFinalizerRemoval {
+		return nil
+	}
+
+	return removeDatastoreFinalizer(ctx, r.Client, tenantControlPlane)
+}
+
+// removeDatastoreFinalizer releases the Tenant Control Plane, letting it be deleted.
+func removeDatastoreFinalizer(ctx context.Context, c client.Client, tenantControlPlane *kamajiv1alpha1.TenantControlPlane) error {
+	logger := log.FromContext(ctx, "resource", "datastore-finalizer")
+
 	err := retry.RetryOnConflict(retry.DefaultRetry, func() error {
 		tcp := &kamajiv1alpha1.TenantControlPlane{}
-		if err := r.Client.Get(ctx, types.NamespacedName{Name: tenantControlPlane.GetName(), Namespace: tenantControlPlane.GetNamespace()}, tcp); err != nil {
+		if err := c.Get(ctx, types.NamespacedName{Name: tenantControlPlane.GetName(), Namespace: tenantControlPlane.GetNamespace()}, tcp); err != nil {
 			return err
 		}
 
 		controllerutil.RemoveFinalizer(tcp, finalizers.DatastoreFinalizer)
 
-		return r.Client.Update(ctx, tcp)
+		return c.Update(ctx, tcp)
 	})
 	if err != nil {
 		logger.Error(err, "unable to patch TenantControlPlane for finalizer removal")

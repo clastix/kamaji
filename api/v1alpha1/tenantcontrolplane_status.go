@@ -76,11 +76,15 @@ type DataStoreSetupStatus struct {
 
 // StorageStatus defines the observed state of StorageStatus.
 type StorageStatus struct {
-	Driver        string                     `json:"driver,omitempty"`
-	DataStoreName string                     `json:"dataStoreName,omitempty"`
-	Config        DataStoreConfigStatus      `json:"config,omitempty"`
-	Setup         DataStoreSetupStatus       `json:"setup,omitempty"`
-	Certificate   DataStoreCertificateStatus `json:"certificate,omitempty"`
+	Driver        string `json:"driver,omitempty"`
+	DataStoreName string `json:"dataStoreName,omitempty"`
+	// UsedDataStores lists every DataStore the Tenant Control Plane has stored data in:
+	// the current one, the overrides, and the ones left behind by a migration.
+	// The clean-up upon deletion removes the tenant user, schema and data from all of them.
+	UsedDataStores []string                   `json:"usedDataStores,omitempty"`
+	Config         DataStoreConfigStatus      `json:"config,omitempty"`
+	Setup          DataStoreSetupStatus       `json:"setup,omitempty"`
+	Certificate    DataStoreCertificateStatus `json:"certificate,omitempty"`
 }
 
 // KubeconfigStatus contains information about the generated kubeconfig.

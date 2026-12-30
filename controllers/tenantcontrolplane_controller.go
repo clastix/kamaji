@@ -186,13 +186,25 @@ func (r *TenantControlPlaneReconciler) Reconcile(ctx context.Context, req ctrl.R
 	if markedToBeDeleted && controllerutil.ContainsFinalizer(tenantControlPlane, finalizers.DatastoreFinalizer) {
 		log.Info("marked for deletion, performing clean-up")
 
+		dataStores, connections, cleanUpErr := r.deletableDataStores(ctx, tenantControlPlane)
+		if cleanUpErr != nil {
+			log.Error(cleanUpErr, "cannot prepare the DataStores clean-up")
+
+			return ctrl.Result{}, cleanUpErr
+		}
+		defer func() {
+			for _, connection := range connections {
+				_ = connection.Close()
+			}
+		}()
+
 		groupDeletableResourceBuilderConfiguration := GroupDeletableResourceBuilderConfiguration{
 			client:              r.Client,
 			log:                 log,
 			tcpReconcilerConfig: r.Config,
 			tenantControlPlane:  *tenantControlPlane,
-			connection:          dsConnection,
-			dataStore:           *ds,
+			dataStores:          dataStores,
+			connections:         connections,
 		}
 
 		for _, resource := range GetDeletableResources(tenantControlPlane, groupDeletableResourceBuilderConfiguration) {
@@ -390,6 +402,44 @@ func (r *TenantControlPlaneReconciler) RemoveFinalizer(ctx context.Context, tena
 }
 
 var ErrMissingDataStore = errors.New("the Tenant Control Plane doesn't have a DataStore assigned, and Kamaji is running with no default DataStore fallback")
+
+// deletableDataStores opens a connection to every DataStore the Tenant Control Plane has used,
+// skipping the ones already deleted. The caller must close the returned connections.
+func (r *TenantControlPlaneReconciler) deletableDataStores(ctx context.Context, tenantControlPlane *kamajiv1alpha1.TenantControlPlane) (map[string]kamajiv1alpha1.DataStore, map[string]datastore.Connection, error) {
+	dataStores := make(map[string]kamajiv1alpha1.DataStore)
+	connections := make(map[string]datastore.Connection)
+
+	closeAll := func() {
+		for _, connection := range connections {
+			_ = connection.Close()
+		}
+	}
+
+	for _, name := range usedDataStoreNames(tenantControlPlane) {
+		var ds kamajiv1alpha1.DataStore
+		if err := r.Client.Get(ctx, k8stypes.NamespacedName{Name: name}, &ds); err != nil {
+			if k8serrors.IsNotFound(err) {
+				continue
+			}
+
+			closeAll()
+
+			return nil, nil, fmt.Errorf("cannot retrieve the DataStore %q to clean up: %w", name, err)
+		}
+
+		connection, err := datastore.NewStorageConnection(ctx, r.Client, ds)
+		if err != nil {
+			closeAll()
+
+			return nil, nil, fmt.Errorf("cannot connect to the DataStore %q to clean up: %w", name, err)
+		}
+
+		dataStores[name] = ds
+		connections[name] = connection
+	}
+
+	return dataStores, connections, nil
+}
 
 // dataStore retrieves the override DataStore for the given Tenant Control Plane if specified,
 // otherwise fallback to the default one specified in the Kamaji setup.
