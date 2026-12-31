@@ -95,8 +95,7 @@ func (r *DataStore) Reconcile(ctx context.Context, request reconcile.Request) (r
 		tcpSets.Insert(getNamespacedName(tcp.GetNamespace(), tcp.GetName()).String())
 	}
 
-	stale, claimErr := r.isClaimStale(ctx, &ds, tcpSets)
-	if claimErr != nil {
+	if claimErr := r.releaseStaleClaim(ctx, &ds, tcpSets); claimErr != nil {
 		if errors.Is(claimErr, errStaleCache) {
 			logger.Info(claimErr.Error())
 
@@ -104,12 +103,6 @@ func (r *DataStore) Reconcile(ctx context.Context, request reconcile.Request) (r
 		}
 
 		return reconcile.Result{}, claimErr
-	}
-
-	if stale {
-		logger.Info("releasing the claim, the Tenant Control Plane has been deleted")
-
-		ds.Status.ClaimedBy = nil
 	}
 	// The status updates below replace the whole status, but can't drop a claim set in the meantime:
 	// they carry the resource version, and would fail with a conflict.
@@ -282,6 +275,23 @@ func (r *DataStore) triggerTenantControlPlanes(ctx context.Context, tcpList kama
 			}
 		}
 	}()
+}
+
+// releaseStaleClaim drops the claim from the given DataStore if the Tenant Control Plane holding it has been deleted:
+// the caller must update the status.
+func (r *DataStore) releaseStaleClaim(ctx context.Context, ds *kamajiv1alpha1.DataStore, usedBy sets.Set[string]) error {
+	stale, err := r.isClaimStale(ctx, ds, usedBy)
+	if err != nil {
+		return err
+	}
+
+	if stale {
+		log.FromContext(ctx).Info("releasing the claim, the Tenant Control Plane has been deleted")
+
+		ds.Status.ClaimedBy = nil
+	}
+
+	return nil
 }
 
 // isClaimStale returns true once the Tenant Control Plane holding the claim is gone, along with its finalizer.
