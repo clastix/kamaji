@@ -44,6 +44,11 @@ velero backup describe tenant-00
     
     In the event that the related datastore has been lost, you MUST restore it BEFORE continue; to do this, refer to the backup and restore strategy of the datastore of your choice.
 
+!!! info "Restoring an exclusive, or NATS, DataStore object"
+    The `TenantControlPlane` claiming the `DataStore` is stored in `status.claimedBy`, and Velero doesn't restore the status by default.
+    Include it with `--status-include-resources datastores`, with `restoreStatus.includedResources` in the `Restore` object, or, since Velero 1.16, by annotating the `DataStore` with `velero.io/restore-status: "true"`.
+    Otherwise, the claim is assigned again as described in [Exclusive etcd Datastores](../concepts/datastore.md#exclusive-etcd-datastores).
+
 To restore just the desired TCP, simply execute:
 
 ```

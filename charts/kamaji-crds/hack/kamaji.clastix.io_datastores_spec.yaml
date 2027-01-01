@@ -15,6 +15,11 @@ versions:
         jsonPath: .status.ready
         name: Ready
         type: boolean
+      - description: Tenant Control Plane holding the exclusive, or NATS, data store
+        jsonPath: .status.claimedBy.name
+        name: Claimed By
+        priority: 1
+        type: string
       - description: Result of the last etcd defragmentation
         jsonPath: .status.defragmentation.lastExecution.result
         name: Defragmentation
@@ -3165,6 +3170,21 @@ versions:
           status:
             description: DataStoreStatus defines the observed state of DataStore.
             properties:
+              claimedBy:
+                description: |-
+                  ClaimedBy is the only Tenant Control Plane allowed to use this data store:
+                  it's set for exclusive and NATS data stores, and released once that Tenant Control Plane has been deleted.
+                properties:
+                  name:
+                    description: Name of the Tenant Control Plane.
+                    type: string
+                  namespace:
+                    description: Namespace of the Tenant Control Plane.
+                    type: string
+                required:
+                  - name
+                  - namespace
+                type: object
               conditions:
                 description: Conditions contains the validation conditions for the given Datastore.
                 items:

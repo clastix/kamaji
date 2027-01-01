@@ -293,6 +293,19 @@ type DataStoreDefragmentationExecution struct {
 	Error string `json:"error,omitempty"`
 }
 
+// DataStoreClaim references the Tenant Control Plane holding a single-tenant data store.
+type DataStoreClaim struct {
+	// Namespace of the Tenant Control Plane.
+	Namespace string `json:"namespace"`
+	// Name of the Tenant Control Plane.
+	Name string `json:"name"`
+}
+
+// IsHeldBy returns true if the claim belongs to the given Tenant Control Plane.
+func (in *DataStoreClaim) IsHeldBy(tcp *TenantControlPlane) bool {
+	return in != nil && in.Namespace == tcp.GetNamespace() && in.Name == tcp.GetName()
+}
+
 // DataStoreStatus defines the observed state of DataStore.
 type DataStoreStatus struct {
 	// ObservedGeneration represents the .metadata.generation that was last reconciled.
@@ -300,6 +313,10 @@ type DataStoreStatus struct {
 	ObservedGeneration int64 `json:"observedGeneration,omitempty"`
 	// List of the Tenant Control Planes, namespaced named, using this data store.
 	UsedBy []string `json:"usedBy,omitempty"`
+	// ClaimedBy is the only Tenant Control Plane allowed to use this data store:
+	// it's set for exclusive and NATS data stores, and released once that Tenant Control Plane has been deleted.
+	// +optional
+	ClaimedBy *DataStoreClaim `json:"claimedBy,omitempty"`
 	// Conditions contains the validation conditions for the given Datastore.
 	Conditions []metav1.Condition `json:"conditions,omitempty"`
 	// Ready returns if the DataStore is accepted and ready to get used:
@@ -314,6 +331,7 @@ type DataStoreStatus struct {
 //+kubebuilder:resource:scope=Cluster
 //+kubebuilder:printcolumn:name="Driver",type="string",JSONPath=".spec.driver",description="Kamaji data store driver"
 //+kubebuilder:printcolumn:name="Ready",type="boolean",JSONPath=".status.ready",description="DataStore validated and ready for use"
+//+kubebuilder:printcolumn:name="Claimed By",type="string",JSONPath=".status.claimedBy.name",description="Tenant Control Plane holding the exclusive, or NATS, data store",priority=1
 //+kubebuilder:printcolumn:name="Defragmentation",type="string",JSONPath=".status.defragmentation.lastExecution.result",description="Result of the last etcd defragmentation",priority=1
 //+kubebuilder:printcolumn:name="Age",type="date",JSONPath=".metadata.creationTimestamp",description="Age"
 //+kubebuilder:metadata:annotations={"cert-manager.io/inject-ca-from=kamaji-system/kamaji-serving-cert"}
@@ -325,6 +343,12 @@ type DataStore struct {
 
 	Spec   DataStoreSpec   `json:"spec,omitempty"`
 	Status DataStoreStatus `json:"status,omitempty"`
+}
+
+// IsSingleTenant returns true if only one Tenant Control Plane at a time can use the DataStore.
+func (in *DataStore) IsSingleTenant() bool {
+	// TODO(prometherion): remove the NATS case after multi-tenancy is implemented for NATS.
+	return in.Spec.Exclusive || in.Spec.Driver == KineNatsDriver
 }
 
 //+kubebuilder:object:root=true

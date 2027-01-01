@@ -6,13 +6,38 @@ package v1alpha1
 import (
 	"context"
 
+	"k8s.io/apimachinery/pkg/util/sets"
 	controllerruntime "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 )
 
 const (
+	// TenantControlPlaneUsedDataStoreKey matches every DataStore returned by ReferencedDataStores,
+	// not only the one in the status: the key is kept for compatibility.
 	TenantControlPlaneUsedDataStoreKey = "status.storage.dataStoreName"
 )
+
+// ReferencedDataStores returns the deduplicated, sorted list of DataStore names
+// referenced by the TenantControlPlane via its status, spec.dataStore, and
+// spec.dataStoreOverrides.
+func (in *TenantControlPlane) ReferencedDataStores() []string {
+	names := sets.New[string]()
+	if len(in.Status.Storage.DataStoreName) > 0 {
+		names.Insert(in.Status.Storage.DataStoreName)
+	}
+
+	if len(in.Spec.DataStore) > 0 {
+		names.Insert(in.Spec.DataStore)
+	}
+
+	for _, override := range in.Spec.DataStoreOverrides {
+		if len(override.DataStore) > 0 {
+			names.Insert(override.DataStore)
+		}
+	}
+
+	return sets.List(names)
+}
 
 type TenantControlPlaneStatusDataStore struct{}
 
@@ -28,7 +53,7 @@ func (t *TenantControlPlaneStatusDataStore) ExtractValue() client.IndexerFunc {
 	return func(object client.Object) []string {
 		tcp := object.(*TenantControlPlane) //nolint:forcetypeassert
 
-		return []string{tcp.Status.Storage.DataStoreName}
+		return tcp.ReferencedDataStores()
 	}
 }
 

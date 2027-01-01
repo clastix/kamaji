@@ -210,6 +210,7 @@ func (r *TenantControlPlaneReconciler) Reconcile(ctx context.Context, req ctrl.R
 
 	groupResourceBuilderConfiguration := GroupResourceBuilderConfiguration{
 		client:                        r.Client,
+		apiReader:                     r.APIReader,
 		log:                           log,
 		tcpReconcilerConfig:           r.Config,
 		tenantControlPlane:            *tenantControlPlane,
