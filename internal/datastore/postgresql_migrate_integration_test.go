@@ -80,6 +80,64 @@ func TestPostgreSQLMigrateAlignsSequence(t *testing.T) {
 	assertLatestKineRow(ctx, t, targetDB, 1, "first")
 }
 
+// TestPostgreSQLMigrateSchema checks that a table created by an old kine is migrated to the schema of the current one:
+// kine needs the "C" collation to list the keys, and the revisions can exceed the INTEGER range.
+func TestPostgreSQLMigrateSchema(t *testing.T) {
+	if os.Getenv("KAMAJI_POSTGRESQL_MIGRATE_IT") == "" {
+		t.Skip("set KAMAJI_POSTGRESQL_MIGRATE_IT=1 to run (spins up real PostgreSQL containers via Docker)")
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+
+	source, target := startPostgreSQL(ctx, t), startPostgreSQL(ctx, t)
+
+	tcp := kamajiv1alpha1.TenantControlPlane{}
+	tcp.Status.Storage.Setup.Schema = "tenant"
+
+	if err := source.CreateDB(ctx, "tenant"); err != nil {
+		t.Fatalf("create source database: %v", err)
+	}
+
+	sourceDB := source.switchDatabaseFn("tenant")
+	defer sourceDB.Close()
+
+	// The schema of kine v0.11.10, the default image before v0.17.10.
+	mustExecPostgreSQL(ctx, t, sourceDB, `CREATE TABLE kine (
+		id BIGSERIAL PRIMARY KEY,
+		name VARCHAR(630),
+		created INTEGER,
+		deleted INTEGER,
+		create_revision BIGINT,
+		prev_revision BIGINT,
+		lease INTEGER,
+		value bytea,
+		old_value bytea
+	)`)
+
+	const revision = 3_000_000_000
+
+	mustExecPostgreSQL(ctx, t, sourceDB, "INSERT INTO kine (id, name, create_revision, prev_revision, value) VALUES (?0, '/registry/test', ?0, ?0, 'migrated')", revision)
+
+	if err := source.Migrate(ctx, tcp, target); err != nil {
+		t.Fatalf("Migrate: %v", err)
+	}
+
+	targetDB := target.switchDatabaseFn("tenant")
+	defer targetDB.Close()
+
+	assertLatestKineRow(ctx, t, targetDB, revision, "migrated")
+
+	var collation string
+	if _, err := targetDB.QueryOneContext(ctx, pg.Scan(&collation), "SELECT collation_name FROM information_schema.columns WHERE table_name = 'kine' AND column_name = 'name'"); err != nil {
+		t.Fatalf("read the collation: %v", err)
+	}
+
+	if collation != "C" {
+		t.Fatalf("collation of kine.name = %q, want %q", collation, "C")
+	}
+}
+
 func assertLatestKineRow(ctx context.Context, t *testing.T, db *pg.DB, wantID int, wantValue string) {
 	t.Helper()
 

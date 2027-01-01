@@ -47,6 +47,12 @@ func NewStorageConnection(ctx context.Context, client client.Client, ds kamajiv1
 	}
 }
 
+// DBAligner is implemented by the drivers whose existing databases must be updated
+// before a newer kine can use them.
+type DBAligner interface {
+	AlignDB(ctx context.Context, dbName string) error
+}
+
 type Connection interface {
 	CreateUser(ctx context.Context, user, password string) error
 	UpdateUser(ctx context.Context, user, password string) error

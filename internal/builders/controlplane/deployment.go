@@ -54,6 +54,7 @@ const (
 	schedulerContainerName    = "kube-scheduler"
 	kineContainerName         = "kine"
 	kineInitContainerName     = "chmod"
+	kineSchemaMigrationEnv    = "KINE_SCHEMA_MIGRATION"
 )
 
 // managedContainerNames are the containers built by Kamaji, including the Konnectivity server
@@ -1089,6 +1090,24 @@ func (d Deployment) kineImage(tcp kamajiv1alpha1.TenantControlPlane, current str
 	return d.KineContainerImage
 }
 
+// kineSchemaMigration returns the variable making kine migrate the tables created by its older versions:
+// before v0.13.0 they don't use the "C" collation on PostgreSQL, and since v0.16.3 kine lists no key from them.
+// With the Recreate strategy the current value is kept, even if missing, as kineImage does for the image:
+// adding it would take the control plane down with no benefit, since the image doesn't change.
+func kineSchemaMigration(tcp kamajiv1alpha1.TenantControlPlane, current corev1.Container) *corev1.EnvVar {
+	if tcp.Spec.ControlPlane.Deployment.Strategy.Type == appsv1.RecreateDeploymentStrategyType && current.Image != "" {
+		for _, env := range current.Env {
+			if env.Name == kineSchemaMigrationEnv {
+				return &env
+			}
+		}
+
+		return nil
+	}
+
+	return &corev1.EnvVar{Name: kineSchemaMigrationEnv, Value: "2"}
+}
+
 func (d Deployment) buildKine(podSpec *corev1.PodSpec, tcp kamajiv1alpha1.TenantControlPlane) {
 	if d.DataStore.Spec.Driver == kamajiv1alpha1.EtcdDriver {
 		d.removeKineContainers(podSpec)
@@ -1170,6 +1189,17 @@ func (d Deployment) buildKine(podSpec *corev1.PodSpec, tcp kamajiv1alpha1.Tenant
 		args["--endpoint"] = "nats://$(DB_USER):$(DB_PASSWORD)@$(DB_CONNECTION_STRING)?bucket=$(DB_SCHEMA)&noEmbed"
 	}
 
+	env := []corev1.EnvVar{
+		{
+			Name:  "GODEBUG",
+			Value: "x509ignoreCN=0",
+		},
+	}
+
+	if migration := kineSchemaMigration(tcp, podSpec.Containers[index]); migration != nil {
+		env = append(env, *migration)
+	}
+
 	podSpec.Containers[index].Name = kineContainerName
 	podSpec.Containers[index].Image = d.kineImage(tcp, podSpec.Containers[index].Image, tcp.Spec.ControlPlane.Deployment.AdditionalContainers, kineContainerName)
 	podSpec.Containers[index].Command = []string{"/bin/kine"}
@@ -1186,12 +1216,7 @@ func (d Deployment) buildKine(podSpec *corev1.PodSpec, tcp kamajiv1alpha1.Tenant
 			ReadOnly:  false,
 		},
 	}
-	podSpec.Containers[index].Env = []corev1.EnvVar{
-		{
-			Name:  "GODEBUG",
-			Value: "x509ignoreCN=0",
-		},
-	}
+	podSpec.Containers[index].Env = env
 	podSpec.Containers[index].EnvFrom = []corev1.EnvFromSource{
 		{
 			SecretRef: &corev1.SecretEnvSource{

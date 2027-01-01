@@ -364,7 +364,7 @@ e2e-redeploy: build load
 	$(HELM) upgrade --debug --install kamaji ./charts/kamaji --create-namespace --namespace kamaji-system --set "image.tag=$(VERSION)" --set "image.pullPolicy=Never" --set "telemetry.disabled=true" --set "gatewayAPI.enabled=true"
 
 # Newest kine release; upstream publishes its images to GHCR (see k3s-io/kine .github/workflows/release.yml).
-KINE_IMAGE_UPGRADE ?= ghcr.io/k3s-io/kine:v0.17.3
+KINE_IMAGE_UPGRADE ?= ghcr.io/k3s-io/kine:v0.18.0
 
 .PHONY: e2e-test
 e2e-test: build load

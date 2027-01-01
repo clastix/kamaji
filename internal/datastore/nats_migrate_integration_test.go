@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nats-io/nats.go"
 	"github.com/testcontainers/testcontainers-go"
 	"github.com/testcontainers/testcontainers-go/wait"
 
@@ -70,6 +71,76 @@ func testNATSMigrateCreatesTargetBucket(ctx context.Context, t *testing.T, sourc
 	}
 
 	assertNATSValue(t, target, "registry.test", "migrated")
+}
+
+// TestNATSBucketMatchesKine checks that new and pre-existing buckets end up with the
+// configuration kine requires: creating them again with it, as kine does, must succeed.
+//
+// Opt-in only (needs Docker): KAMAJI_NATS_MIGRATE_IT=1 go test ./internal/datastore/ -run TestNATSBucket -v.
+func TestNATSBucketMatchesKine(t *testing.T) {
+	if os.Getenv("KAMAJI_NATS_MIGRATE_IT") == "" {
+		t.Skip("set KAMAJI_NATS_MIGRATE_IT=1 to run (spins up real NATS containers via Docker)")
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+
+	conn := startNATS(ctx, t)
+	createAsKine := func(bucket string) error {
+		_, err := conn.js.AddStream(&nats.StreamConfig{
+			Name:              "KV_" + bucket,
+			Description:       "Holds kine key/values",
+			Subjects:          []string{"$KV." + bucket + ".>"},
+			MaxMsgsPerSubject: 10,
+			MaxBytes:          -1,
+			MaxMsgSize:        -1,
+			MaxMsgs:           -1,
+			MaxConsumers:      -1,
+			Storage:           nats.FileStorage,
+			Replicas:          1,
+			Discard:           nats.DiscardNew,
+			Duplicates:        2 * time.Minute,
+			AllowRollup:       true,
+			DenyDelete:        true,
+			AllowDirect:       true,
+		})
+
+		return err
+	}
+
+	if err := conn.CreateDB(ctx, "fresh"); err != nil {
+		t.Fatalf("CreateDB: %v", err)
+	}
+
+	if err := createAsKine("fresh"); err != nil {
+		t.Fatalf("new bucket rejected: %v", err)
+	}
+
+	// The bucket as created by Kamaji before the configuration was aligned with kine.
+	kv, err := conn.js.CreateKeyValue(&nats.KeyValueConfig{Bucket: "tenant"})
+	if err != nil {
+		t.Fatalf("create legacy bucket: %v", err)
+	}
+
+	if _, err = kv.Put("registry.test", []byte("kept")); err != nil {
+		t.Fatalf("put: %v", err)
+	}
+
+	if err = createAsKine("tenant"); err == nil {
+		t.Fatalf("legacy bucket must be rejected before AlignDB")
+	}
+
+	for range 2 {
+		if err = conn.AlignDB(ctx, "tenant"); err != nil {
+			t.Fatalf("AlignDB: %v", err)
+		}
+	}
+
+	if err = createAsKine("tenant"); err != nil {
+		t.Fatalf("aligned bucket rejected: %v", err)
+	}
+
+	assertNATSValue(t, conn, "registry.test", "kept")
 }
 
 func assertNATSValue(t *testing.T, conn *NATSConnection, key, want string) {

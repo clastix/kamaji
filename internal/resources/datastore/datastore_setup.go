@@ -198,6 +198,12 @@ func (r *Setup) createDB(ctx context.Context, _ *kamajiv1alpha1.TenantControlPla
 	}
 
 	if exists {
+		if aligner, ok := r.Connection.(datastore.DBAligner); ok {
+			if err := aligner.AlignDB(ctx, r.resource.schema); err != nil {
+				return controllerutil.OperationResultNone, fmt.Errorf("unable to align the datastore: %w", err)
+			}
+		}
+
 		return controllerutil.OperationResultNone, nil
 	}
 
